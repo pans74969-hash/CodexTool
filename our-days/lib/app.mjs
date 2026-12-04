@@ -417,10 +417,6 @@ export async function createApp(options={}){
     if(!info.isFile())throw fail(404,'音乐不存在');
     streamMedia(req,res,track.file,{mime:track.mime,size:info.size});return;
    }
-   if(route==='/api/music'&&method==='PUT'){
-    const input=await body(req,4096),asset=db.prepare('SELECT * FROM assets WHERE id=?').get(typeof input.assetId==='string'?input.assetId:'');if(!asset?.mime.startsWith('audio/'))throw fail(400,'音乐附件无效');
-    putDocument('music',{assetId:asset.id,name:typeof input.name==='string'?input.name.slice(0,200):asset.name},auth.user_id);audit(auth.user_id,'music:set',asset.id);notify('music');json(res,200,document('music').value);return;
-   }
    if(route==='/api/migrate'&&method==='POST'){
     if(!canMigrate())throw fail(409,'共享空间已有内容，迁移已停止，原数据保留');
     const input=await body(req,16*1024*1024),value=validateScene(input.board);if(!Array.isArray(input.meetings)||input.meetings.some(m=>!validDate(m.date)||!['me','partner'].includes(m.by)))throw fail(400,'迁移日期无效');

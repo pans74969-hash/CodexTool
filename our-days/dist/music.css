@@ -9,10 +9,7 @@
 #music-toggle[data-playing=true] .music-pause{display:block}
 #music-panel{position:fixed;inset:auto;margin:0;width:min(280px,calc(100vw - 24px));padding:17px;border:1px solid #efedf4;border-radius:10px;background:#fff;color:#4e455c;box-shadow:0 5px 22px #29213f17,0 1px 4px #29213f05;font-size:14px}
 #music-panel::backdrop{background:transparent}
-.music-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:15px}
-#music-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:500;color:#4e455c}
-#music-choose{flex-shrink:0;padding:5px 8px;border:0;border-radius:5px;background:#f1f0ff;color:#6965db;font-size:12px}
-#music-choose:disabled{opacity:.4;cursor:wait}
+#music-name{display:block;margin-bottom:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:500;color:#4e455c}
 .music-volume-row{display:flex;align-items:center;gap:12px;font-size:12px;color:#82798c}
 #music-volume{flex:1;min-width:0;height:20px;accent-color:#6965db;cursor:pointer}
 #music-volume-value{min-width:30px;text-align:right;font-variant-numeric:tabular-nums}

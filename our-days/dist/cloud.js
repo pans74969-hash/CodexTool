@@ -131,7 +131,6 @@
    const result=await request('/api/moods/'+date,mood===null?{method:'DELETE'}:{method:'PUT',body:{mood}});
    if(session===csrf)publishState({...shared,...result});
   },
-  async setMusic(track){const asset=await upload(track.blob,track.name),music=await request('/api/music',{method:'PUT',body:{assetId:asset.assetId,name:track.name}});shared.music=music;updateState({...shared});return music;},
   async acquire(){return request('/api/board/lease',{method:'POST',body:{clientId}});},
   async renew(token){return request('/api/board/lease',{method:'POST',body:{clientId},headers:{'X-Edit-Lease':token}});},
   async release(token){return request('/api/board/lease',{method:'DELETE',headers:{'X-Edit-Lease':token}});},

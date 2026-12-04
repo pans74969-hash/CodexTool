@@ -156,8 +156,7 @@ test('two-person server: auth, shared data, leases, migration and verified resto
   const uploaded=await call('/api/assets',{actor:'me',method:'POST',body:wav,headers:{'Content-Type':'audio/wav'}});assert.equal(uploaded.status,201);asset=uploaded.data.assetId;
   assert.equal((await call('/api/assets/'+asset)).status,401);
   const part=await call('/api/assets/'+asset,{actor:'partner',headers:{Range:'bytes=0-3'},raw:true});assert.equal(part.status,206);assert.equal(Buffer.from(part.data).toString(),'RIFF');
-  assert.equal((await call('/api/music',{actor:'me',method:'PUT',body:{assetId:asset,name:'测试音乐'}})).status,200);
-  assert.equal((await call('/api/state',{actor:'partner'})).data.music.name,'测试音乐');
+  assert.equal((await call('/api/music',{actor:'me',method:'PUT',body:{assetId:asset,name:'测试音乐'}})).status,404);
  });
  await t.test('backup and restore verify hashes and preserve shared data, revoke sessions',async()=>{
   const snapshot=await createBackup(app.db,dataDir),destination=path.join(dataDir,'restore-check');await restoreBackup(snapshot,destination);
