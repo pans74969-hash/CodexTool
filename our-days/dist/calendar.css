@@ -83,7 +83,7 @@
  flex:none;
  width:34px;
  height:34px;
- background:url('mood-crayon.svg?v=8') no-repeat 0 0 / 1200% 200%;
+ background:url('mood-crayon.svg?v=9') no-repeat 0 0 / 1200% 200%;
 }
 .mood-icon[data-mood=happy]{background-position-x:9.090909%}
 .mood-icon[data-mood=excited]{background-position-x:18.181818%}
