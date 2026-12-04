@@ -5,6 +5,7 @@ import '@excalidraw/excalidraw/index.css';
 import './editor.css';
 import ModuleDirectory from './module-directory.jsx';
 import {ObjectBoard} from './object-board.mjs';
+import {keepTextEditorAboveKeyboard} from './mobile-text-editor.js';
 
 window.EXCALIDRAW_ASSET_PATH='/editor/';
 const cloud=parent.Cloud,actor=cloud.user.id,DRAFT='our-days.cloud-draft.v2.'+actor,LEGACY='our-days.cloud-draft.v1',VIEW='our-days.viewport.v1';
@@ -128,6 +129,7 @@ window.addEventListener('pagehide',()=>{saveViewport();persist();storeAssets(lat
 window.addEventListener('online',()=>{save().catch(()=>{});poll();});
 function App(){
  const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('hand'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
+ useEffect(keepTextEditorAboveKeyboard,[]);
  useEffect(()=>{apiRef=api;setRecovery=setDraft;setBlocked=block;if(!api)return;let cancelled=false;
   initialScene.then(()=>{if(cancelled)return;paint();if(Object.keys(latestFiles).length)api.addFiles(Object.values(latestFiles));document.body.dataset.boardReady='true';if(legacyDraft){setDraft(true);block(true);report('status','有旧版未同步草稿');}else{status();if(model.dirty.size)save();}}).catch(error=>report('status',error.message));
   const message=async event=>{if(event.origin!==location.origin||event.source!==parent||event.data?.source!=='our-days-cloud')return;const data=event.data;
