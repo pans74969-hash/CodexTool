@@ -7,8 +7,8 @@ import {createReadStream} from 'node:fs';
 import {brotliCompress,constants as zlibConstants,gzip} from 'node:zlib';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {runInNewContext} from 'node:vm';
 import '../dist/calendar-rules.js';
-import '../dist/moods.js';
 import {createBackup} from './backup.mjs';
 import {calendarShell} from './calendar-shell.mjs';
 
@@ -17,14 +17,14 @@ const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:
 const day=()=>dateFormat.format(new Date());
 const fail=(status,message,extra={})=>Object.assign(Error(message),{status,extra});
 const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&s>='1900-01-01'&&!isNaN(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
-const validMood=value=>typeof value==='string'&&Object.hasOwn(globalThis.CalendarMoods,value);
+const validMood=(catalog,value)=>typeof value==='string'&&Object.hasOwn(catalog,value);
 const isRecord=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
-function validateMoods(value){
+function validateMoods(value,catalog){
  if(!isRecord(value))throw fail(400,'心情记录格式无效');
  for(const [date,moods] of Object.entries(value)){
   if(!validDate(date)||!isRecord(moods)||!Object.keys(moods).length)throw fail(400,'心情记录格式无效');
   for(const [user,mood] of Object.entries(moods)){
-   if(!['me','partner'].includes(user)||!validMood(mood))throw fail(400,'心情记录格式无效');
+   if(!['me','partner'].includes(user)||!validMood(catalog,mood))throw fail(400,'心情记录格式无效');
   }
  }
  return value;
@@ -169,6 +169,20 @@ export async function createApp(options={}){
  const musicDir=path.join(dataDir,'music');
  const publicDir=path.resolve(options.publicDir||fileURLToPath(new URL('../dist/',import.meta.url)));
  const getStatic=staticCache();
+ const moodFile=path.join(publicDir,'moods.js');
+ let moodAsset,moodCatalog;
+ async function loadMoodCatalog(){
+  const asset=await getStatic(moodFile,false);
+  if(asset!==moodAsset){
+   // Validate against the same version of the local script that the browser receives.
+   const context={};
+   runInNewContext(asset.content.toString('utf8'),context,{filename:moodFile,timeout:100});
+   if(!isRecord(context.CalendarMoods))throw Error('Invalid mood catalog');
+   moodCatalog=context.CalendarMoods;
+   moodAsset=asset;
+  }
+  return moodCatalog;
+ }
  const publicOrigin=options.publicOrigin??process.env.APP_ORIGIN??'';
  const setupToken=options.setupToken??process.env.SETUP_TOKEN??'';
  const localSetupOnly=options.localSetupOnly??(process.env.LOCAL_SETUP_ONLY==='1');
@@ -334,7 +348,7 @@ export async function createApp(options={}){
    if(moodDate&&['PUT','DELETE'].includes(method)){
     const mood=method==='PUT'?(await body(req,1024))?.mood:null;
     if(!validDate(moodDate))throw fail(400,'日期无效');
-    if(method==='PUT'&&!validMood(mood))throw fail(400,'请选择有效的心情');
+    if(method==='PUT'&&!validMood(await loadMoodCatalog(),mood))throw fail(400,'请选择有效的心情');
     if(moodDate!==day())throw fail(409,'日期已变更，请为今天重新选择心情');
     const result=saveMood(moodDate,auth.user_id,mood);
     json(res,200,{...result,canMigrate:canMigrate(result.moods)});return;
@@ -420,7 +434,7 @@ export async function createApp(options={}){
    if(route==='/api/migrate'&&method==='POST'){
     if(!canMigrate())throw fail(409,'共享空间已有内容，迁移已停止，原数据保留');
     const input=await body(req,16*1024*1024),value=validateScene(input.board);if(!Array.isArray(input.meetings)||input.meetings.some(m=>!validDate(m.date)||!['me','partner'].includes(m.by)))throw fail(400,'迁移日期无效');
-    const moods=validateMoods(input.moods===undefined?{}:input.moods);
+    const moods=validateMoods(input.moods===undefined?{}:input.moods,await loadMoodCatalog());
     if(input.music&&(typeof input.music.assetId!=='string'||!db.prepare('SELECT 1 FROM assets WHERE id=? AND mime LIKE \'audio/%\'').get(input.music.assetId)))throw fail(400,'音乐附件缺失');
     const rules=compileRules(value,Array.isArray(input.rules)?input.rules.filter(r=>r&&validDate(r.startDate)):[]);
     db.exec('BEGIN IMMEDIATE');try{

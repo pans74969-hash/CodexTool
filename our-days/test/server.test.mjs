@@ -192,6 +192,39 @@ test('public binding requires HTTPS origin and a private bootstrap token',async(
  await assert.rejects(()=>createApp({publicOrigin:'https://example.com',setupToken:'short'}),/SETUP_TOKEN/);
 });
 
+test('mood validation follows the browser catalog after a live asset update',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-mood-update-'));
+ const publicDir=await mkdtemp(path.join(os.tmpdir(),'our-days-mood-public-'));
+ const moodFile=path.join(publicDir,'moods.js');
+ const initial="globalThis.CalendarMoods=Object.freeze({happy:'开心'});";
+ await writeFile(moodFile,initial);
+ const app=await createApp({dataDir,publicDir,eventsEnabled:false});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const headers={Origin:origin,'Content-Type':'application/json'};
+ const setup=await fetch(origin+'/api/setup?initial=1',{method:'POST',headers,body:JSON.stringify({me:{name:'甲',password:'abc123'},partner:{name:'乙',password:'def456'}})});
+ assert.equal(setup.status,201);
+ const {csrf,initialState}=await setup.json();
+ headers.Cookie=setup.headers.get('set-cookie').split(';')[0];
+ headers['X-CSRF-Token']=csrf;
+ const save=mood=>fetch(origin+'/api/moods/'+initialState.moodToday,{method:'PUT',headers,body:JSON.stringify({mood})});
+ const original=await fetch(origin+'/moods.js');
+ assert.equal(await original.text(),initial);
+ assert.equal((await save('happy')).status,200);
+ const rejected=await save('shy');
+ assert.equal(rejected.status,400);
+ assert.equal((await rejected.json()).error,'请选择有效的心情');
+ const updated="globalThis.CalendarMoods=Object.freeze({happy:'开心',shy:'害羞'});";
+ await writeFile(moodFile,updated);
+ const current=await fetch(origin+'/moods.js',{headers:{'If-None-Match':original.headers.get('etag')}});
+ assert.equal(current.status,200);
+ assert.equal(await current.text(),updated);
+ const saved=await save('shy');
+ assert.equal(saved.status,200);
+ assert.deepEqual((await saved.json()).moods[initialState.moodToday],{me:'shy'});
+ assert.equal((await save('__proto__')).status,400);
+});
+
 test('static board resources compress and revalidate without caching private API responses',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-static-test-'));
  const app=await createApp({dataDir});
