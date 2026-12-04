@@ -50,7 +50,7 @@ const initialScene=(async()=>{
   else if(draft.revision===board.revision){model.observe(restoreElements(draft.elements,null));latestFiles={...await draftFiles().catch(()=>({})),...latestFiles};}
   else legacyDraft=draft;
  }
- return {elements:structuredClone(model.elements),files:latestFiles,appState:{currentItemFontFamily:2,currentItemFontSize:20,...personalView(),viewBackgroundColor:'#fffefb'}};
+ return {elements:structuredClone(model.elements),files:latestFiles,appState:{currentItemFontFamily:2,currentItemFontSize:20,...personalView(),viewBackgroundColor:'#fffefb',activeTool:{type:'hand',customType:null,locked:false,lastActiveTool:null}}};
 })();
 function desired(){return [...new Set([...selected,...(model?.changes||[]).map(e=>e.id)])].filter(id=>!model.conflicts.has(id)&&!leases.some(l=>l.id===id&&(l.clientId!==cloud.clientId||l.owner!==actor)));}
 async function updateLocks(){
@@ -107,12 +107,13 @@ window.addEventListener('beforeunload',event=>{if(model?.dirty.size||processingI
 window.addEventListener('pagehide',()=>{saveViewport();persist();storeAssets(latestFiles).catch(()=>{});release();});
 window.addEventListener('online',()=>{save().catch(()=>{});poll();});
 function App(){
- const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('selection'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
+ const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('hand'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
  useEffect(()=>{apiRef=api;setRecovery=setDraft;setBlocked=block;if(!api)return;let cancelled=false;
   initialScene.then(()=>{if(cancelled)return;paint();if(legacyDraft){setDraft(true);block(true);report('status','有旧版未同步草稿');}else{status();if(model.dirty.size)save();}}).catch(error=>report('status',error.message));
   const message=async event=>{if(event.origin!==location.origin||event.source!==parent||event.data?.source!=='our-days-cloud')return;const data=event.data;
    if(data.type==='finish'){const ok=await finish();report('finished',null,{id:data.id,ok});}
    if(data.type==='refresh'||data.type==='state')poll();
+   if(data.type==='enter')api.setActiveTool({type:'hand'});
    if(data.type==='session-changed'){persist();if(cloud.user?.id!==actor){location.reload();return;}block(parent.document.body.dataset.auth!=='ready');if(parent.document.body.dataset.auth==='ready')save();}
   };window.addEventListener('message',message);const polling=setInterval(poll,2000),heartbeat=setInterval(()=>{if(parent.document.body.dataset.view==='whiteboard')updateLocks();},10000);
   return()=>{cancelled=true;window.removeEventListener('message',message);clearInterval(polling);clearInterval(heartbeat);};
