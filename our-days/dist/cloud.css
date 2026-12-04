@@ -36,8 +36,10 @@ body[data-auth=locked]>main{display:none}
 #board-guide .board-guide-tools dt{display:flex;align-items:center;gap:6px;margin:0}
 #board-guide .board-guide-tools dd{margin:0}
 .board-guide-tools svg{flex:none;width:21px;height:21px;color:#6259a5}
-#board-guide .board-guide-rules p{margin:5px 0}
-#board-guide .board-guide-rules ul{margin:5px 0;padding-left:20px}
+.board-guide-examples{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px;line-height:1.5;text-align:left}
+.board-guide-examples th,.board-guide-examples td{padding:6px 5px;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.board-guide-examples thead{color:#514768;background:#f6f3fa}
+.board-guide-examples tbody th{font-weight:500;color:#4a4057}
 #board-guide kbd{padding:1px 4px;border:1px solid #eae5f0;border-radius:4px;background:#f9f7fc;font-size:12px}
 .header-right{gap:10px}
 @media(max-width:600px){.header-right{gap:6px}.page-header time{display:none}#board-edit{padding:3px 7px}#account-toggle{max-width:52px}}
