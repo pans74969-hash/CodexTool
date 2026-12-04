@@ -21,6 +21,8 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  border:1px solid #cec8e8!important;
  border-radius:12px;
  background:#fffefb!important;
+ color:#292632!important;
+ caret-color:#5753c7;
  box-shadow:0 6px 24px #29213f26;
  font-size:20px!important;
  line-height:1.45!important;
@@ -52,6 +54,17 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  overflow-wrap:anywhere;
  pointer-events:none;
 }
+.mobile-keyboard-caret{
+ display:inline-block;
+ width:0;
+ height:1em;
+ border-inline-start:2px solid #5753c7;
+ margin-inline-end:-2px;
+ vertical-align:-.12em;
+ animation:mobile-text-caret 1s step-end infinite;
+}
+@keyframes mobile-text-caret{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.mobile-keyboard-caret{animation:none}}
 
 .excalidraw .sidebar-trigger__label-element:has(input[aria-label="素材库"]){display:none}
 .module-tools{--module-top:80px;position:absolute;z-index:4;right:0;top:var(--module-top);display:flex;flex-direction:column;align-items:flex-end;width:128px;max-height:calc(100% - var(--module-top) - 64px);pointer-events:none}

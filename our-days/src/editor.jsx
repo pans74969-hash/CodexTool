@@ -49,15 +49,19 @@ function persist(){if(!model?.dirty.size)return;try{localStorage.setItem(DRAFT,J
 function status(){if(model?.conflicts.size){setRecovery(true);report('status','有对象冲突，本机草稿已保留');}else if(model?.dirty.size)report('status',saving?'同步中':'待同步');else report('status',pendingPhotos.size?'白板已就绪 · 照片加载中':Object.keys(missingPhotos()).length?'白板已就绪 · 照片稍后重试':'已同步');}
 function paint(){
  if(!apiRef||!model)return;
- const current=apiRef.getSceneElementsIncludingDeleted(),editing=textEditIds(apiRef.getAppState().editingTextElement);
- // Keep the live text-tool placeholder and its container until Excalidraw commits them.
+ const current=apiRef.getSceneElementsIncludingDeleted(),state=apiRef.getAppState(),editing=textEditIds(state.editingTextElement);
+ for(const id of [state.newElement?.id,state.multiElement?.id,state.resizingElement?.id,state.editingLinearElement?.elementId,state.pendingImageElementId,state.croppingElementId]){
+  if(id)editing.add(id);
+ }
+ if(state.cursorButton==='down')for(const [id,selected] of Object.entries(state.selectedElementIds))if(selected)editing.add(id);
+ // An acknowledgement from an earlier edit can arrive before the current gesture is committed.
  const draft=new Map(current.filter(element=>editing.has(element.id)).map(element=>[element.id,element]));
  const foreign=leases.filter(item=>item.clientId!==cloud.clientId||item.owner!==actor),locked=new Set([...foreign.map(item=>item.id),...model.conflicts]);masked=new Map();
  const elements=model.elements.map(element=>{if(draft.has(element.id))return draft.get(element.id);if(!locked.has(element.id))return element;masked.set(element.id,element.locked);return {...element,locked:true};});
  for(const [id,element] of draft)if(!elements.some(item=>item.id===id))elements.push(element);
  const collaborators=new Map();for(const item of foreign){if(!collaborators.has(item.clientId))collaborators.set(item.clientId,{username:item.name,selectedElementIds:{}});collaborators.get(item.clientId).selectedElementIds[item.id]=true;}
- const selection=Object.fromEntries(Object.entries(apiRef.getAppState().selectedElementIds||{}).filter(([id])=>!locked.has(id)));
- const next={};if(JSON.stringify(current)!==JSON.stringify(elements))next.elements=elements.map(element=>draft.get(element.id)??structuredClone(element));const collaboratorSignature=JSON.stringify([...collaborators]);if(collaboratorSignature!==lastCollaborators){next.collaborators=collaborators;lastCollaborators=collaboratorSignature;}if(JSON.stringify(apiRef.getAppState().selectedElementIds)!==JSON.stringify(selection))next.appState={selectedElementIds:selection};if(!Object.keys(next).length)return;applying=true;try{apiRef.updateScene(next);}finally{applying=false;}
+ const selection=Object.fromEntries(Object.entries(state.selectedElementIds).filter(([id])=>!locked.has(id)));
+ const next={};if(JSON.stringify(current)!==JSON.stringify(elements))next.elements=elements.map(element=>draft.get(element.id)??structuredClone(element));const collaboratorSignature=JSON.stringify([...collaborators]);if(collaboratorSignature!==lastCollaborators){next.collaborators=collaborators;lastCollaborators=collaboratorSignature;}if(JSON.stringify(state.selectedElementIds)!==JSON.stringify(selection))next.appState={selectedElementIds:selection};if(!Object.keys(next).length)return;applying=true;try{apiRef.updateScene(next);}finally{applying=false;}
 }
 async function receive(board,ack){
  if(!model||board.revision<model.remote.revision)return;
@@ -132,8 +136,24 @@ async function viewSharedAfterExport(){await exportDraft();clearTimeout(timer);c
 window.addEventListener('beforeunload',event=>{if(model?.dirty.size||processingImage){persist();event.preventDefault();event.returnValue='';}});
 window.addEventListener('pagehide',()=>{saveViewport();persist();storeAssets(latestFiles).catch(()=>{});release();});
 window.addEventListener('online',()=>{save().catch(()=>{});poll();});
+function operationInProgress(state){
+ return processingImage||state.cursorButton==='down'||state.editingTextElement||state.editingFrame||state.editingLinearElement||
+  state.newElement||state.multiElement||state.resizingElement||state.isResizing||state.isRotating||state.pendingImageElementId||state.croppingElementId;
+}
 function App(){
  const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('hand'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
+ const handReset=useRef({pending:false,frame:0,editingText:false});
+ function returnToHand(){
+  const reset=handReset.current;
+  if(!api||!reset.pending||reset.frame)return;
+  reset.frame=requestAnimationFrame(()=>{
+   reset.frame=0;
+   const state=api.getAppState();
+   if(state.isLoading||state.viewModeEnabled||operationInProgress(state))return;
+   reset.pending=false;
+   if(state.activeTool.type!=='hand'||state.activeTool.locked)api.setActiveTool({type:'hand',locked:false});
+  });
+ }
  useEffect(()=>{if(api)return keepTextEditorAboveKeyboard(api);},[api]);
  useEffect(()=>{apiRef=api;setRecovery=setDraft;setBlocked=block;if(!api)return;let cancelled=false;
   initialScene.then(()=>{if(cancelled)return;paint();if(Object.keys(latestFiles).length)api.addFiles(Object.values(latestFiles));document.body.dataset.boardReady='true';if(legacyDraft){setDraft(true);block(true);report('status','有旧版未同步草稿');}else{status();if(model.dirty.size)save();}}).catch(error=>report('status',error.message));
@@ -143,11 +163,12 @@ function App(){
    if(data.type==='enter')api.setActiveTool({type:'hand'});
    if(data.type==='session-changed'){persist();if(cloud.user?.id!==actor){location.reload();return;}block(parent.document.body.dataset.auth!=='ready');if(parent.document.body.dataset.auth==='ready')save();}
   };window.addEventListener('message',message);const polling=setInterval(poll,2000),heartbeat=setInterval(()=>{if(parent.document.body.dataset.view==='whiteboard')updateLocks();},10000);
-  return()=>{cancelled=true;window.removeEventListener('message',message);clearInterval(polling);clearInterval(heartbeat);};
+  return()=>{cancelled=true;cancelAnimationFrame(handReset.current.frame);handReset.current.frame=0;window.removeEventListener('message',message);clearInterval(polling);clearInterval(heartbeat);};
  },[api]);
  return <><Excalidraw excalidrawAPI={setApi} initialData={initialScene} langCode="zh-CN" theme="light" viewModeEnabled={blocked}
   handleKeyboardGlobally={false} autoFocus={false} detectScroll={true}
   UIOptions={{welcomeScreen:false,tools:{image:true},canvasActions:{loadScene:false,saveToActiveFile:false,export:false,saveAsImage:false,clearCanvas:false,changeViewBackgroundColor:false,toggleTheme:false}}}
+  onPointerUp={tool=>{if(tool.type==='laser'){handReset.current.pending=true;returnToHand();}}}
   onChange={(elements,appState,files)=>{
    if(appState.isLoading||applying||!model)return;
    setActiveTool(current=>current===appState.activeTool.type?current:appState.activeTool.type);
@@ -155,6 +176,9 @@ function App(){
    const viewport=JSON.stringify({fontSizeVersion:1,appState:{viewBackgroundColor:'#fffefb',scrollX:appState.scrollX,scrollY:appState.scrollY,zoom:appState.zoom,currentItemFontFamily:appState.currentItemFontFamily,currentItemFontSize:appState.currentItemFontSize,currentItemStrokeColor:appState.currentItemStrokeColor,objectsSnapModeEnabled:appState.objectsSnapModeEnabled}});
    if(viewport!==viewportSnapshot){viewportSnapshot=viewport;clearTimeout(viewportTimer);viewportTimer=setTimeout(saveViewport,250);}
    if(blocked||legacyDraft)return;
+   const reset=handReset.current;
+   if(reset.editingText&&!appState.editingTextElement)reset.pending=true;
+   reset.editingText=!!appState.editingTextElement;
    selected=[...new Set([...Object.keys(appState.selectedElementIds||{}).filter(id=>appState.selectedElementIds[id]),...(appState.editingTextElement?[appState.editingTextElement.id]:[])])];const selection=selected.slice().sort().join('|');if(selection!==lastSelection){lastSelection=selection;scheduleLocks();}
    if(elements.some(e=>!e.isDeleted&&e.type==='image'&&(!e.fileId||(!files[e.fileId]&&!knownFiles[e.fileId])))){processingImage=true;report('status','正在处理图片');return;}
    processingImage=false;latestFiles={...latestFiles,...files};
@@ -163,11 +187,12 @@ function App(){
     if(editing.has(e.id))return model.elements.filter(item=>item.id===e.id);
     return [masked.has(e.id)?{...e,locked:masked.get(e.id)}:e];
    }),null);
-   if(JSON.stringify(canonical)===previous)return;
+   if(JSON.stringify(canonical)===previous){returnToHand();return;}
+   reset.pending=true;returnToHand();
    model.observe(canonical);if(!model.dirty.size){status();return;}
    status();clearTimeout(draftTimer);draftTimer=setTimeout(()=>{persist();storeAssets(latestFiles).catch(()=>report('status','附件未存到本机，请保留页面'));},100);
    clearTimeout(timer);timer=setTimeout(()=>save().catch(()=>{}),350);scheduleLocks();
-  }}/><ModuleDirectory api={api} frames={frames} activeTool={activeTool} readOnly={blocked}/>
+  }}/><ModuleDirectory api={api} frames={frames} activeTool={activeTool} readOnly={blocked} onJump={()=>api?.setActiveTool({type:'hand',locked:false})}/>
   {recovery&&<div className="draft-recovery" role="status"><span>{legacyDraft?'有旧版未同步草稿':'有对象未同步，本机草稿已保留'}</span><button type="button" onClick={()=>exportDraft().catch(error=>report('status',error.message))}>导出草稿</button><button type="button" onClick={()=>viewSharedAfterExport().catch(error=>report('status',error.message))}>导出并查看共享版</button></div>}
  </>;
 }
