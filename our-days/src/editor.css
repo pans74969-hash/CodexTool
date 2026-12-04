@@ -9,10 +9,10 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
 .excalidraw .library-button,.excalidraw .main-menu-trigger,.excalidraw .help-icon,.excalidraw .App-toolbar__extra-tools-trigger{display:none!important}
 .excalidraw .App-menu_top .HintViewer{display:none}
 #root.mobile-text-active .excalidraw .HintViewer{display:none}
-#root :is(.App-menu_top,.App-toolbar,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){
+#root :is(.App-menu_top,.App-toolbar,.App-toolbar-container,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){
  transition:opacity 190ms ease,translate 220ms ease,visibility 0s;
 }
-#root.mobile-text-active :is(.App-menu_top,.App-toolbar,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){
+#root.mobile-text-active :is(.App-menu_top,.App-toolbar,.App-toolbar-container,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){
  opacity:0;
  translate:0 -12px;
  visibility:hidden;
@@ -20,35 +20,16 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  transition-delay:0s,0s,220ms;
 }
 #root.mobile-text-active .App-bottom-bar{translate:0 12px}
-.excalidraw textarea.mobile-text-session:not(.mobile-keyboard-editor){
- left:50%!important;
- top:25%!important;
- width:2px!important;
- min-height:1em!important;
- height:1em!important;
- font-size:20px!important;
+.excalidraw textarea.mobile-text-session{
+ left:var(--mobile-text-left,16px)!important;
+ top:var(--mobile-text-top,28px)!important;
+ width:var(--mobile-text-width,calc(100% - 32px))!important;
+ height:var(--mobile-text-height,1lh)!important;
+ min-height:1lh!important;
+ max-height:var(--mobile-text-max-height,none)!important;
  transform:none!important;
- opacity:0!important;
-}
-.excalidraw textarea.mobile-keyboard-editor{
- left:var(--mobile-text-center)!important;
- top:var(--mobile-text-bottom)!important;
- width:var(--mobile-text-width)!important;
- height:var(--mobile-text-height)!important;
- min-height:min(48px,var(--mobile-text-max-height))!important;
- max-height:var(--mobile-text-max-height)!important;
- transform:translate(-50%,-100%)!important;
  box-sizing:border-box!important;
- padding:10px 14px!important;
- border:1px solid #cec8e8!important;
- border-radius:12px;
- background:#fffefb!important;
- color:#292632!important;
- caret-color:#5753c7;
- box-shadow:0 6px 24px #29213f26;
- font-size:20px!important;
- line-height:1.45!important;
- text-align:start!important;
+ font-size:var(--mobile-text-font-size,18px)!important;
  writing-mode:horizontal-tb!important;
  white-space:pre-wrap!important;
  overflow-wrap:anywhere!important;
@@ -56,6 +37,9 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  overflow-x:hidden!important;
  overflow-y:auto!important;
  overscroll-behavior:contain;
+ pointer-events:auto;
+ touch-action:pan-y;
+ caret-color:#5753c7;
  opacity:1!important;
  z-index:50!important;
 }
@@ -78,20 +62,9 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  touch-action:manipulation;
 }
 .excalidraw .mobile-keyboard-done:disabled{opacity:.6}
-.excalidraw .mobile-keyboard-preview{
+.mobile-text-origin{
  position:absolute;
  z-index:49;
- overflow:hidden;
- white-space:pre;
- writing-mode:horizontal-tb;
- pointer-events:none;
-}
-.excalidraw .mobile-keyboard-preview[data-wrap=true]{white-space:pre-wrap;overflow-wrap:anywhere}
-.mobile-text-origin,.excalidraw .mobile-keyboard-preview[data-empty=true]{
- position:absolute;
- z-index:49;
- overflow:visible;
- white-space:nowrap;
  pointer-events:none;
 }
 .mobile-text-origin::before{
@@ -102,19 +75,8 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  background:#5753c7;
  vertical-align:middle;
 }
-.mobile-keyboard-caret{
- display:inline-block;
- width:0;
- height:1em;
- border-inline-start:3px solid #5753c7;
- margin-inline-end:-3px;
- vertical-align:-.12em;
- animation:mobile-text-caret 1s step-end infinite;
-}
-@keyframes mobile-text-caret{0%,86%,100%{opacity:1}70%{opacity:0}}
 @media(prefers-reduced-motion:reduce){
- .mobile-keyboard-caret{animation:none}
- #root :is(.App-menu_top,.App-toolbar,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){transition:none!important}
+ #root :is(.App-menu_top,.App-toolbar,.App-toolbar-container,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){transition:none!important}
 }
 
 .excalidraw .sidebar-trigger__label-element:has(input[aria-label="素材库"]){display:none}
