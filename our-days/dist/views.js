@@ -8,7 +8,16 @@
   document.getElementById('board-save-status').hidden=name!=='whiteboard';
   window.dispatchEvent(new CustomEvent('view-change',{detail:name}));
   document.body.dataset.view=name;document.title=name==='calendar'?'日历':'白板';
-  if(name==='whiteboard'){const frame=document.getElementById('excalidraw-frame');if(!frame.hasAttribute('src'))frame.src=frame.dataset.src;}
+  if(name==='whiteboard'){
+   const frame=document.getElementById('excalidraw-frame');
+   if(!frame.hasAttribute('src')){
+    // The editor fetches its initial board through Cloud in this document.
+    const preload=document.createElement('link');
+    preload.rel='preload';preload.as='fetch';preload.crossOrigin='anonymous';preload.href='/api/board';
+    document.head.append(preload);
+    frame.src=frame.dataset.src;
+   }
+  }
  }
  for(const name of names){const tab=document.getElementById('tab-'+name);tab.onclick=()=>{if(location.hash!=='#'+name){history.pushState(null,'','#'+name);}show(name);};tab.onkeydown=e=>{let next;if(e.key==='ArrowRight'||e.key==='ArrowLeft')next=names[1-names.indexOf(name)];else if(e.key==='Home')next=names[0];else if(e.key==='End')next=names[1];if(next){e.preventDefault();document.getElementById('tab-'+next).focus();document.getElementById('tab-'+next).click();}};}
  window.addEventListener('popstate',()=>show(location.hash.slice(1)));

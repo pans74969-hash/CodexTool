@@ -1,7 +1,7 @@
 'use strict';
 (()=>{
  const get=id=>document.getElementById(id),clientId=crypto.randomUUID();
- let user=null,csrf='',shared=null,events=null,started=false,stateSignature='',refreshing=null;
+ let user=null,csrf='',shared=null,events=null,started=false,appReady=null,stateSignature='',refreshing=null;
  const legacyKeys=['our-little-world.v1','our-days.rules.v1','our-days.excalidraw.v1','our-days.whiteboard.v1'];
  const $new=(tag,attrs={})=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);return node;};
  const auth=$new('section',{id:'auth-screen','aria-label':'登录'});
@@ -90,8 +90,21 @@
  function finishEditor(){const frame=get('excalidraw-frame');if(!frame.hasAttribute('src'))return Promise.resolve(true);return new Promise(resolve=>{const id=crypto.randomUUID(),timeout=setTimeout(()=>{window.removeEventListener('message',handler);resolve(false);},15000);function handler(event){if(event.origin===location.origin&&event.source===frame.contentWindow&&event.data?.source==='our-days-editor'&&event.data.type==='finished'&&event.data.id===id){clearTimeout(timeout);window.removeEventListener('message',handler);resolve(event.data.ok);}}window.addEventListener('message',handler);frame.contentWindow.postMessage({source:'our-days-cloud',type:'finish',id},location.origin);});}
  async function start(){
   const wasStarted=started;
-  updateState(await request('/api/state'));document.body.dataset.auth='ready';auth.hidden=true;
-  if(!started){started=true;accountUI();updateState(shared);for(const file of ['calendar-rules.js','calendar.js','editor-bridge.js','views.js','music.js'])await new Promise((resolve,reject)=>{const script=$new('script',{src:file});script.onload=resolve;script.onerror=()=>reject(Error('页面加载失败，请刷新'));document.head.append(script);});}
+  updateState(await request('/api/state'));
+  if(!started){
+   started=true;accountUI();updateState(shared);
+   const scripts=['calendar-rules.js','calendar.js','editor-bridge.js','views.js','music.js'];
+   appReady=Promise.all(scripts.map(file=>new Promise((resolve,reject)=>{
+    const script=$new('script');
+    // Download together and run in insertion order.
+    script.async=false;
+    script.src=file;
+    script.onload=resolve;script.onerror=()=>reject(Error('页面加载失败，请刷新'));
+    document.head.append(script);
+   })));
+  }
+  await appReady;
+  document.body.dataset.auth='ready';auth.hidden=true;
   get('account-toggle').textContent=user.name;get('account-name').textContent=user.name;if(wasStarted)get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);
   events?.close();if(shared.realtime!==false){events=new EventSource('/api/events');events.addEventListener('update',event=>{try{const data=JSON.parse(event.data);if(data.kind!=='ping'){refresh().catch(()=>{});if(data.kind==='board')window.dispatchEvent(new Event('cloud-board-refresh'));}}catch{}});}
   if(shared.canMigrate&&hasLocalData()){get('account-feedback').textContent='此浏览器有旧数据，可迁移到共享空间';get('account-toggle').click();}

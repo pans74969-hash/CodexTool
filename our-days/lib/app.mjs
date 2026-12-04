@@ -4,6 +4,7 @@ import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
+import {brotliCompress,constants as zlibConstants,gzip} from 'node:zlib';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import '../dist/calendar-rules.js';
@@ -23,6 +24,47 @@ function password(value){if(typeof value!=='string'||value.length<6||value.lengt
 async function passwordHash(value,salt=randomBytes(16).toString('hex')){const key=await derive(value,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});return salt+':'+key.toString('hex');}
 async function verifyPassword(value,stored){const [salt,key]=stored.split(':');return timingSafeEqual(Buffer.from((await passwordHash(value,salt)).split(':')[1],'hex'),Buffer.from(key,'hex'));}
 const extensionTypes={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
+const compressBrotli=promisify(brotliCompress),compressGzip=promisify(gzip);
+const brotliOptions={params:{[zlibConstants.BROTLI_PARAM_QUALITY]:4}};
+const textExtensions=new Set(['.html','.css','.js','.svg']);
+const hashedEditorFile=/^editor\/(?:chunks|assets)\/[^/]+-[A-Z0-9]{8}\.(?:js|css|woff2?|ttf)$/;
+
+function staticEncoding(acceptEncoding=''){
+ const qualities=new Map();
+ for(const value of acceptEncoding.split(',')){
+  const [encoding,...parameters]=value.trim().toLowerCase().split(';');
+  const weight=parameters.find(parameter=>parameter.trimStart().startsWith('q='));
+  const quality=weight===undefined?1:Number(weight.trim().slice(2));
+  if(quality>=0&&quality<=1)qualities.set(encoding.trim(),quality);
+ }
+ const wildcard=qualities.get('*')??0;
+ const br=qualities.get('br')??wildcard,gz=qualities.get('gzip')??wildcard;
+ if((qualities.get('identity')??0)>Math.max(br,gz))return null;
+ if(br>0&&br>=gz)return 'br';
+ return gz>0?'gzip':null;
+}
+
+async function sendStatic(req,res,file,relative){
+ const content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
+ const extension=path.extname(file),compressible=textExtensions.has(extension)&&content.length>=1024;
+ const etag='"'+hash(content)+'"';
+ const headers={
+  'Content-Type':extensionTypes[extension]||'application/octet-stream',
+  'Cache-Control':hashedEditorFile.test(relative.split(path.sep).join('/'))?'public, max-age=31536000, immutable':'no-cache',
+  ETag:'W/'+etag
+ };
+ if(compressible)headers.Vary='Accept-Encoding';
+ const matchingTag=req.headers['if-none-match']?.split(',').some(tag=>['*',etag,'W/'+etag].includes(tag.trim()));
+ if(matchingTag){res.writeHead(304,headers);res.end();return;}
+
+ const encoding=compressible?staticEncoding(req.headers['accept-encoding']):null;
+ const encoded=encoding==='br'?await compressBrotli(content,brotliOptions):encoding==='gzip'?await compressGzip(content):content;
+ if(encoding)headers['Content-Encoding']=encoding;
+ headers['Content-Length']=encoded.length;
+ res.writeHead(200,headers);
+ res.end(req.method==='HEAD'?undefined:encoded);
+}
+
 function mediaType(data,declared){
  if(data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return 'image/png';
  if(data[0]===255&&data[1]===216&&data[2]===255)return 'image/jpeg';
@@ -246,7 +288,7 @@ export async function createApp(options={}){
    if(!['GET','HEAD'].includes(method))throw fail(405,'不支持此操作');
    const file=path.resolve(publicDir,'.'+decodeURIComponent(route==='/'?'/index.html':route)),relative=path.relative(publicDir,file);
    if(relative.startsWith('..')||path.isAbsolute(relative))throw fail(403,'路径无效');
-   const content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});res.writeHead(200,{'Content-Type':extensionTypes[path.extname(file)]||'application/octet-stream'});res.end(method==='HEAD'?undefined:content);
+   await sendStatic(req,res,file,relative);
   }catch(error){if(res.headersSent){res.destroy();return;}json(res,error.status||500,{error:error.status?error.message:'服务器暂时无法完成操作',...error.extra});if(!error.status)console.error('Request failed:',error.message);}
  });
  server.requestTimeout=60000;server.headersTimeout=15000;

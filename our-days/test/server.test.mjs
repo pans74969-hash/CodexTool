@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {request as httpRequest} from 'node:http';
+import {brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {createApp} from '../lib/app.mjs';
 import {createBackup,restoreBackup} from '../lib/backup.mjs';
 
@@ -130,6 +131,45 @@ test('two-person server: auth, shared data, leases, migration and verified resto
 test('public binding requires HTTPS origin and a private bootstrap token',async()=>{
  await assert.rejects(()=>createApp({publicOrigin:'http://example.com',setupToken:'x'.repeat(32)}),/HTTPS/);
  await assert.rejects(()=>createApp({publicOrigin:'https://example.com',setupToken:'short'}),/SETUP_TOKEN/);
+});
+
+test('static board resources compress and revalidate without caching private API responses',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-static-test-'));
+ const app=await createApp({dataDir});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const get=(route,headers={},method='GET')=>new Promise((resolve,reject)=>{
+  const request=httpRequest(origin+route,{headers,method},response=>{
+   const chunks=[];
+   response.on('data',chunk=>chunks.push(chunk));
+   response.on('end',()=>resolve({status:response.statusCode,headers:response.headers,body:Buffer.concat(chunks)}));
+   response.on('error',reject);
+  });
+  request.on('error',reject);request.end();
+ });
+
+ const editor='/editor/editor.css';
+ const original=await get(editor,{'Accept-Encoding':'gzip;q=0, br;q=0'});
+ assert.equal(original.status,200);assert.equal(original.headers['content-encoding'],undefined);
+ assert.equal(original.headers['cache-control'],'no-cache');
+ const brotli=await get(editor,{'Accept-Encoding':'gzip, br'});
+ assert.equal(brotli.headers['content-encoding'],'br');assert.equal(brotli.headers.vary,'Accept-Encoding');
+ assert.deepEqual(brotliDecompressSync(brotli.body),original.body);
+ const gzip=await get(editor,{'Accept-Encoding':'br;q=0, gzip'});
+ assert.equal(gzip.headers['content-encoding'],'gzip');
+ assert.deepEqual(gunzipSync(gzip.body),original.body);
+ const head=await get(editor,{'Accept-Encoding':'gzip'},'HEAD');
+ assert.equal(head.headers['content-length'],String(gzip.body.length));assert.equal(head.body.length,0);
+ const unchanged=await get(editor,{'If-None-Match':original.headers.etag,'Accept-Encoding':'br'});
+ assert.equal(unchanged.status,304);assert.equal(unchanged.headers.vary,'Accept-Encoding');assert.equal(unchanged.body.length,0);
+
+ const page=await get('/editor.html');
+ const chunk=page.body.toString().match(/href="(\/editor\/chunks\/[^"]+)"/)?.[1];
+ assert.ok(chunk);assert.match((await get(chunk)).headers['cache-control'],/immutable/);
+ const session=await get('/api/session',{'Accept-Encoding':'br'});
+ assert.equal(session.headers['cache-control'],'no-store');assert.equal(session.headers['content-encoding'],undefined);
+ const attachment=await get('/api/assets/'+'0'.repeat(64),{'Accept-Encoding':'br'});
+ assert.equal(attachment.status,401);assert.equal(attachment.headers['cache-control'],'no-store');
 });
 
 test('production setup checks the bootstrap secret and issues Secure cookies',async t=>{
