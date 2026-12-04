@@ -10,6 +10,18 @@ window.EXCALIDRAW_ASSET_PATH='/editor/';
 const cloud=parent.Cloud,actor=cloud.user.id,DRAFT='our-days.cloud-draft.v2.'+actor,LEGACY='our-days.cloud-draft.v1',VIEW='our-days.viewport.v1';
 const report=(type,value,extra={})=>parent.postMessage({source:'our-days-editor',type,value,...extra},location.origin);
 let apiRef,model,latestFiles={},knownFiles={},leases=[],selected=[],applying=false,masked=new Map(),assetsDB,timer,draftTimer,retryTimer,saving=null,inFlight=null,lockBusy=false,lockAgain=false,lockTimer,lastSelection='',lastCollaborators='',setRecovery=()=>{},setBlocked=()=>{},legacyDraft=null,processingImage=false;
+let photosLoading=false,photosFailed=false,photoRetryTimer,pendingPhotoLoads=0;
+function hydratePhotos(promise){
+ const counted=Object.keys(knownFiles).length>0;if(counted)pendingPhotoLoads++;photosLoading=pendingPhotoLoads>0;photosFailed=false;
+ promise.then(loaded=>{
+  latestFiles={...Object.fromEntries(loaded.map(file=>[file.id,file])),...latestFiles};
+  if(counted)pendingPhotoLoads--;photosLoading=pendingPhotoLoads>0;photosFailed=false;
+  apiRef?.addFiles(Object.values(latestFiles));status();
+ }).catch(()=>{
+  if(counted)pendingPhotoLoads--;photosLoading=pendingPhotoLoads>0;photosFailed=true;status();
+  clearTimeout(photoRetryTimer);photoRetryTimer=setTimeout(()=>hydratePhotos(cloud.loadFiles(knownFiles)),5000);
+ });
+}
 let polling=false,viewportTimer,viewportSnapshot,storedViewport;
 function saveViewport(){
  clearTimeout(viewportTimer);
@@ -20,10 +32,10 @@ const cachedAssets=new Map();
 function openAssets(){return assetsDB??=new Promise((resolve,reject)=>{const req=indexedDB.open('our-days-whiteboard-assets',1);req.onupgradeneeded=()=>req.result.createObjectStore('files',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function storeAssets(files){const changed=Object.values(files||{}).filter(file=>cachedAssets.get(file.id)!==file.dataURL);if(!changed.length)return;const db=await openAssets();await new Promise((resolve,reject)=>{const tx=db.transaction('files','readwrite');for(const file of changed)tx.objectStore('files').put(file);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});for(const file of changed)cachedAssets.set(file.id,file.dataURL);}
 async function draftFiles(){const db=await openAssets();return new Promise((resolve,reject)=>{const req=db.transaction('files','readonly').objectStore('files').getAll();req.onsuccess=()=>resolve(Object.fromEntries(req.result.map(file=>[file.id,file])));req.onerror=()=>reject(req.error);});}
-function personalView(){try{return JSON.parse(localStorage.getItem(VIEW)||localStorage.getItem('our-days.excalidraw.v1')||'{}').appState||{};}catch{return{};}}
+function personalView(){try{const saved=JSON.parse(localStorage.getItem(VIEW)||localStorage.getItem('our-days.excalidraw.v1')||'{}');return {...saved.appState,...(saved.fontSizeVersion===1?{}:{currentItemFontSize:28})};}catch{return{currentItemFontSize:28};}}
 const normalized=board=>({...board,elements:restoreElements(board.elements,null)});
 function persist(){if(!model?.dirty.size)return;try{localStorage.setItem(DRAFT,JSON.stringify(model.draft(actor,latestFiles)));}catch{report('status','本机存储失败，请导出草稿');}}
-function status(){if(model?.conflicts.size){setRecovery(true);report('status','有对象冲突，本机草稿已保留');}else if(model?.dirty.size)report('status',saving?'同步中':'待同步');else report('status','已同步');}
+function status(){if(model?.conflicts.size){setRecovery(true);report('status','有对象冲突，本机草稿已保留');}else if(model?.dirty.size)report('status',saving?'同步中':'待同步');else report('status',photosLoading?'白板已就绪 · 照片加载中':photosFailed?'白板已就绪 · 照片稍后重试':'已同步');}
 function paint(){
  if(!apiRef||!model)return;
  const foreign=leases.filter(item=>item.clientId!==cloud.clientId||item.owner!==actor),locked=new Set([...foreign.map(item=>item.id),...model.conflicts]);masked=new Map();
@@ -34,23 +46,23 @@ function paint(){
 }
 async function receive(board,ack){
  if(!model||board.revision<model.remote.revision)return;
- const files=await cloud.loadFiles(Object.fromEntries(Object.entries(board.files).filter(([id])=>!latestFiles[id])));
- if(board.revision<model.remote.revision)return;
- for(const file of files)latestFiles[file.id]=file;if(files.length)apiRef?.addFiles(files);
- knownFiles=board.files;leases=board.objectLeases||[];model.receive(normalized(board),ack);paint();
+ const missing=Object.fromEntries(Object.entries(board.files).filter(([id])=>!latestFiles[id]));
+ knownFiles=board.files;leases=board.objectLeases||[];
+ if(Object.keys(missing).length)hydratePhotos(cloud.loadFiles(missing));
+ model.receive(normalized(board),ack);paint();
  if(model.dirty.size)persist();else{localStorage.removeItem(DRAFT);if(!legacyDraft)localStorage.removeItem(LEGACY);setRecovery(false);}status();if(ack)scheduleLocks();
 }
 const initialScene=(async()=>{
  const {board,files}=await (cloud.openBoard?.()??cloud.request('/api/board').then(board=>({board,files:cloud.loadFiles(board.files)})));
  knownFiles=board.files;leases=board.objectLeases||[];model=new ObjectBoard(normalized(board));
- const loaded=await files;latestFiles=Object.fromEntries(loaded.map(file=>[file.id,file]));
  let draft;try{draft=JSON.parse(localStorage.getItem(DRAFT)||localStorage.getItem(LEGACY)||'null');}catch{}
  if(draft){
   if(draft.version===2&&draft.owner===actor&&draft.baseElements&&draft.baseVersions){model=new ObjectBoard({...board,elements:restoreElements(draft.baseElements,null),versions:draft.baseVersions,revision:draft.revision});model.observe(restoreElements(draft.elements,null));model.receive(normalized(board));latestFiles={...await draftFiles().catch(()=>({})),...latestFiles};}
   else if(draft.revision===board.revision){model.observe(restoreElements(draft.elements,null));latestFiles={...await draftFiles().catch(()=>({})),...latestFiles};}
   else legacyDraft=draft;
  }
- return {elements:structuredClone(model.elements),files:latestFiles,appState:{currentItemFontFamily:2,currentItemFontSize:20,...personalView(),viewBackgroundColor:'#fffefb',activeTool:{type:'hand',customType:null,locked:false,lastActiveTool:null}}};
+ hydratePhotos(Promise.resolve(files));
+ return {elements:structuredClone(model.elements),files:latestFiles,appState:{currentItemFontFamily:2,currentItemFontSize:28,...personalView(),viewBackgroundColor:'#fffefb',activeTool:{type:'hand',customType:null,locked:false,lastActiveTool:null}}};
 })();
 function desired(){return [...new Set([...selected,...(model?.changes||[]).map(e=>e.id)])].filter(id=>!model.conflicts.has(id)&&!leases.some(l=>l.id===id&&(l.clientId!==cloud.clientId||l.owner!==actor)));}
 async function updateLocks(){
@@ -109,7 +121,7 @@ window.addEventListener('online',()=>{save().catch(()=>{});poll();});
 function App(){
  const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('hand'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
  useEffect(()=>{apiRef=api;setRecovery=setDraft;setBlocked=block;if(!api)return;let cancelled=false;
-  initialScene.then(()=>{if(cancelled)return;paint();if(legacyDraft){setDraft(true);block(true);report('status','有旧版未同步草稿');}else{status();if(model.dirty.size)save();}}).catch(error=>report('status',error.message));
+  initialScene.then(()=>{if(cancelled)return;paint();if(Object.keys(latestFiles).length)api.addFiles(Object.values(latestFiles));document.body.dataset.boardReady='true';if(legacyDraft){setDraft(true);block(true);report('status','有旧版未同步草稿');}else{status();if(model.dirty.size)save();}}).catch(error=>report('status',error.message));
   const message=async event=>{if(event.origin!==location.origin||event.source!==parent||event.data?.source!=='our-days-cloud')return;const data=event.data;
    if(data.type==='finish'){const ok=await finish();report('finished',null,{id:data.id,ok});}
    if(data.type==='refresh'||data.type==='state')poll();
@@ -125,11 +137,11 @@ function App(){
    if(appState.isLoading||applying||!model)return;
    setActiveTool(current=>current===appState.activeTool.type?current:appState.activeTool.type);
    const modules=elements.filter(e=>!e.isDeleted&&e.type==='frame').map(e=>({id:e.id,name:e.name?.trim()||''})),signature=JSON.stringify(modules);if(signature!==frameSignature.current){frameSignature.current=signature;setFrames(modules);}
-   const viewport=JSON.stringify({appState:{viewBackgroundColor:'#fffefb',scrollX:appState.scrollX,scrollY:appState.scrollY,zoom:appState.zoom,currentItemFontFamily:appState.currentItemFontFamily,currentItemFontSize:appState.currentItemFontSize,currentItemStrokeColor:appState.currentItemStrokeColor,objectsSnapModeEnabled:appState.objectsSnapModeEnabled}});
+   const viewport=JSON.stringify({fontSizeVersion:1,appState:{viewBackgroundColor:'#fffefb',scrollX:appState.scrollX,scrollY:appState.scrollY,zoom:appState.zoom,currentItemFontFamily:appState.currentItemFontFamily,currentItemFontSize:appState.currentItemFontSize,currentItemStrokeColor:appState.currentItemStrokeColor,objectsSnapModeEnabled:appState.objectsSnapModeEnabled}});
    if(viewport!==viewportSnapshot){viewportSnapshot=viewport;clearTimeout(viewportTimer);viewportTimer=setTimeout(saveViewport,250);}
    if(blocked||legacyDraft)return;
    selected=[...new Set([...Object.keys(appState.selectedElementIds||{}).filter(id=>appState.selectedElementIds[id]),...(appState.editingTextElement?[appState.editingTextElement.id]:[])])];const selection=selected.slice().sort().join('|');if(selection!==lastSelection){lastSelection=selection;scheduleLocks();}
-   if(elements.some(e=>!e.isDeleted&&e.type==='image'&&(!e.fileId||!files[e.fileId]))){processingImage=true;report('status','正在处理图片');return;}
+   if(elements.some(e=>!e.isDeleted&&e.type==='image'&&(!e.fileId||(!files[e.fileId]&&!knownFiles[e.fileId])))){processingImage=true;report('status','正在处理图片');return;}
    processingImage=false;latestFiles={...latestFiles,...files};
    const canonical=restoreElements(elements.map(e=>masked.has(e.id)?{...e,locked:masked.get(e.id)}:e),null),previous=JSON.stringify(model.elements);if(JSON.stringify(canonical)===previous)return;
    model.observe(canonical);if(!model.dirty.size){status();return;}

@@ -61,7 +61,8 @@ function staticEncoding(acceptEncoding=''){
 
 const appScripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
 const editorAssets=['editor/editor.js','editor/editor.css','editor-bootstrap.js'];
-const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js',...appScripts,'editor.html',...editorAssets];
+const tutorialAssets=['editor/tutorial-editor.js','editor/tutorial-editor.css','editor-bootstrap.js'];
+const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js',...appScripts,'editor.html',...editorAssets,'tutorial.html',...tutorialAssets];
 const fileStamp=info=>[info.size,info.mtimeMs,info.ctimeMs].join(':');
 const moodCatalogs=new WeakMap();
 function moodCatalog(asset,filename){
@@ -99,7 +100,7 @@ function staticCache(){
  const entries=new Map(),limit=16*1024*1024;
  let size=0;
  async function getStatic(file,template){
-  const assets=template==='calendar'?appAssets:template==='editor'?editorAssets:[];
+  const assets=template==='calendar'?appAssets:template==='editor'?editorAssets:template==='tutorial'?tutorialAssets:[];
   const assetPaths=assets.map(name=>path.join(path.dirname(file),name));
   const info=await stat(file).catch(()=>{throw fail(404,'文件不存在');});
   if(!info.isFile())throw fail(404,'文件不存在');
@@ -119,7 +120,7 @@ function staticCache(){
 
 async function sendStatic(req,res,file,relative,getStatic){
  const normalized=relative.split(path.sep).join('/');
- const template=normalized==='index.html'?'calendar':normalized==='editor.html'?'editor':undefined;
+ const template=normalized==='index.html'?'calendar':normalized==='editor.html'?'editor':normalized==='tutorial.html'?'tutorial':undefined;
  const {content,etag,encoded:variants}=await getStatic(file,template);
  const extension=path.extname(file),compressible=textExtensions.has(extension)&&content.length>=1024;
  const headers={
@@ -333,8 +334,19 @@ export async function createApp(options={}){
   for(const element of value.elements)if(element.type==='image'&&!element.isDeleted&&!files[element.fileId])throw fail(400,'图片尚未上传');
   return {elements:value.elements,files};
  }
+ // Older notes did not store their date. Recover the earliest observed text
+ // from retained snapshots before recompiling newly supported expressions.
+ const historicalDays=new Map();
+ for(const snapshot of db.prepare('SELECT value,created_at FROM board_history ORDER BY revision').all()){
+  for(const element of JSON.parse(snapshot.value).elements||[]){
+   if(element.isDeleted||element.type!=='text')continue;
+   const timestamp=Number.isFinite(element.updated)&&element.updated>946684800000?Math.min(element.updated,snapshot.created_at):snapshot.created_at;
+   const recordedOn=dateFormat.format(new Date(timestamp));
+   for(const line of String(element.originalText??element.text??'').split('\n')){const key=hash(element.id+'\0'+line.trim());if(!historicalDays.has(key)||recordedOn<historicalDays.get(key))historicalDays.set(key,recordedOn);}
+  }
+ }
  function compileRules(scene,previous=document('rules').value,today=day()){
-  const blocks=scene.elements.filter(e=>!e.isDeleted&&e.type==='text'&&e.customData?.role!=='heading').map(e=>({id:e.id,text:String(e.originalText??e.text??'')}));
+  const blocks=scene.elements.filter(e=>!e.isDeleted&&e.type==='text'&&e.customData?.role!=='heading').flatMap(e=>String(e.originalText??e.text??'').split('\n').map(text=>({id:e.id,text,recordedOn:historicalDays.get(hash(e.id+'\0'+text.trim()))||today})));
   return globalThis.CalendarRules.compile(blocks,previous,today);
  }
  db.exec('BEGIN IMMEDIATE');try{
@@ -350,7 +362,15 @@ export async function createApp(options={}){
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
   try{
    if(req.url==='/api/health'&&req.method==='GET'){json(res,200,{ok:true});return;}
-   const expected=origin(req),url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=route.startsWith('/api/')?session(req,res,expected.startsWith('https:')):null;
+   const expected=origin(req);
+   // Cloudflare terminates TLS; the tunnel reports the visitor's original scheme.
+   // Redirect before serving a page so credentials and Secure cookies use HTTPS.
+   if(req.fromPublicTunnel&&expected.startsWith('https:')&&req.headers['x-forwarded-proto']==='http'&&['GET','HEAD'].includes(req.method)){
+    const target=new URL(req.url,expected);
+    if(target.origin!==expected)throw fail(403,'访问来源不匹配');
+    res.writeHead(308,{Location:target.href,'Cache-Control':'no-store'});res.end();return;
+   }
+   const url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=route.startsWith('/api/')?session(req,res,expected.startsWith('https:')):null;
    const includeState=url.searchParams.get('initial')==='1';
    const withInitial=value=>includeState&&value.user?{...value,initialState:{...state(),viewer:value.user,csrf:value.csrf}}:value;
    if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
@@ -512,7 +532,12 @@ export async function createApp(options={}){
    const file=path.resolve(publicDir,'.'+decodeURIComponent(route==='/'?'/index.html':route)),relative=path.relative(publicDir,file);
    if(relative.startsWith('..')||path.isAbsolute(relative))throw fail(403,'路径无效');
    await sendStatic(req,res,file,relative,getStatic);
-  }catch(error){if(res.headersSent){res.destroy();return;}json(res,error.status||500,{error:error.status?error.message:'服务器暂时无法完成操作',...error.extra});if(!error.status)console.error('Request failed:',error.message);}
+  }catch(error){
+   if(/^\/api\/(login|login-proof)(\?|$)/.test(req.url)){
+    const source=value=>{try{return new URL(value).origin;}catch{return value===undefined?'missing':value==='null'?'null':'invalid';}};
+    console.warn('Login diagnostic',JSON.stringify({at:new Date().toISOString(),route:req.url.split('?')[0],status:error.status||500,reason:error.message,origin:source(req.headers.origin),referer:source(req.headers.referer),fetchSite:req.headers['sec-fetch-site']||'missing',browser:String(req.headers['user-agent']||'').slice(0,300),hasCookie:!!req.headers.cookie,hasLoginProof:!!req.headers['x-login-proof']}));
+   }
+   if(res.headersSent){res.destroy();return;}json(res,error.status||500,{error:error.status?error.message:'服务器暂时无法完成操作',...error.extra});if(!error.status)console.error('Request failed:',error.message);}
  });
  server.requestTimeout=60000;server.headersTimeout=15000;
  const pulse=setInterval(()=>{notify('ping');for(const [key,rate]of attempts)if(rate.until<Date.now())attempts.delete(key);db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());db.prepare('DELETE FROM board_object_leases WHERE expires<? OR session_id NOT IN(SELECT id FROM sessions)').run(Date.now());automaticBackup();},30000);pulse.unref();

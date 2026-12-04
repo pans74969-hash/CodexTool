@@ -1,0 +1,3 @@
+@media (pointer:coarse){
+ .excalidraw textarea.excalidraw-wysiwyg{min-width:1em!important;min-height:1.5em!important;max-height:none!important;-webkit-text-fill-color:currentColor;caret-color:currentColor}
+}

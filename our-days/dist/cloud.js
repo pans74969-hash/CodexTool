@@ -202,7 +202,7 @@
   catch(error){
    if(error.status!==403||error.data?.code!=='invalid-origin')throw error;
    const {token}=await request('/api/login-proof');
-   return request(route,{...options,headers:{'X-Login-Proof':token}});
+   return request(route,{...options,referrerPolicy:'no-referrer',headers:{'X-Login-Proof':token}});
   }
  }
  get('auth-form').onsubmit=async event=>{

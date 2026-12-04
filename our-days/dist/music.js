@@ -2,13 +2,15 @@
 (()=>{
  const get=id=>document.getElementById(id),audio=get('background-audio'),toggle=get('music-toggle'),settingsButton=get('music-settings'),panel=get('music-panel'),feedback=get('music-feedback');
  const KEY='our-days.music-settings.v1';
- let preferences={volume:.3,autoplay:true};
- try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');if(Number.isFinite(saved.volume))preferences.volume=Math.max(0,Math.min(1,saved.volume));if(typeof saved.autoplay==='boolean')preferences.autoplay=saved.autoplay;}catch{}
+ let preferences={volume:.1,autoplay:true,quietVersion:1},ducked=false;
+ try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');if(Number.isFinite(saved.volume))preferences.volume=Math.max(0,Math.min(saved.quietVersion===1?1:.1,saved.volume));if(typeof saved.autoplay==='boolean')preferences.autoplay=saved.autoplay;}catch{}
  let needsGesture=false,request=0,loading=true,playlistFailed=false;
  let playlist=[],trackIndex=0;
  audio.volume=preferences.volume;
  get('music-volume').value=Math.round(preferences.volume*100);get('music-volume-value').value=Math.round(preferences.volume*100)+'%';get('music-autoplay').checked=preferences.autoplay;
  function savePreferences(){try{localStorage.setItem(KEY,JSON.stringify(preferences));}catch{feedback.textContent='设置未保存';}}
+ savePreferences();
+ window.addEventListener('tour-sound-state',event=>{ducked=event.detail.active;audio.volume=preferences.volume*(ducked?.35:1);});
  function render(){
   const trackName=playlist[trackIndex]?.name||'';
   toggle.disabled=loading||!playlist.length;
@@ -31,7 +33,7 @@
   ++request;needsGesture=false;audio.pause();audio.loop=playlist.length===1;audio.src=track.url;render();
  }
  toggle.addEventListener('click',()=>{if(audio.paused)playMusic();else{++request;needsGesture=false;audio.pause();}});
- get('music-volume').addEventListener('input',e=>{preferences.volume=Number(e.target.value)/100;audio.volume=preferences.volume;get('music-volume-value').value=e.target.value+'%';savePreferences();});
+ get('music-volume').addEventListener('input',e=>{preferences.volume=Number(e.target.value)/100;audio.volume=preferences.volume*(ducked?.35:1);get('music-volume-value').value=e.target.value+'%';savePreferences();});
  get('music-autoplay').addEventListener('change',e=>{preferences.autoplay=e.target.checked;if(!preferences.autoplay)needsGesture=false;savePreferences();});
  for(const event of ['play','pause','ended','emptied'])audio.addEventListener(event,render);
  audio.addEventListener('ended',()=>{
@@ -40,7 +42,8 @@
   useTrack(playlist[trackIndex]);playMusic();
  });
  audio.addEventListener('error',()=>{needsGesture=false;feedback.textContent='暂时无法播放音乐';render();});
- function retryAutoplay(e){if(needsGesture&&preferences.autoplay&&e.isTrusted&&!e.target.closest('#music-player,#music-panel')&&!(e.target instanceof HTMLInputElement)){needsGesture=false;playMusic();}}
+ function retryAutoplay(e){if(needsGesture&&preferences.autoplay&&document.body.dataset.tourLoading!=='true'&&e.isTrusted&&!e.target.closest('#music-player,#music-panel')&&!(e.target instanceof HTMLInputElement)){needsGesture=false;playMusic();}}
+ window.addEventListener('tutorial-content-ready',()=>{if(preferences.autoplay&&audio.paused&&playlist.length)playMusic();});
  document.addEventListener('click',retryAutoplay,{capture:true});document.addEventListener('keydown',retryAutoplay,{capture:true});
  render();
  async function start(){
@@ -54,7 +57,7 @@
   }
   loading=false;
   const track=playlist[0];
-  if(track){useTrack(track);if(preferences.autoplay&&document.body.dataset.auth==='ready')playMusic();}
+  if(track){useTrack(track);if(preferences.autoplay&&document.body.dataset.auth==='ready'){if(document.body.dataset.tourLoading==='true')needsGesture=true;else playMusic();}}
   render();
  }
  if(document.body.dataset.auth==='ready')start();

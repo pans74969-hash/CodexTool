@@ -1,5 +1,9 @@
 html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
 #root{position:relative}
+.tour-practice{position:absolute;inset:0;background:#fffefb;z-index:20}
+.tour-practice-stage{position:absolute;inset:18px 390px 18px 16px;border:1px solid #e5e0ef;border-radius:10px;overflow:hidden}
+.tour-practice-stage .module-tools{--module-top:80px}
+@media(max-width:720px){.tour-practice-stage{inset:10px 12px 290px}.tour-practice-stage .module-tools{--module-top:70px}}
 .excalidraw{--color-primary:#6965db;--color-primary-darker:#5753c7;--color-primary-darkest:#4a47ae;--color-primary-light:#ecebff}
 .excalidraw .library-button,.excalidraw .main-menu-trigger,.excalidraw .help-icon,.excalidraw .App-toolbar__extra-tools-trigger{display:none!important}
 .excalidraw .App-menu_top .HintViewer{display:none}

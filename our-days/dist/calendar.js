@@ -86,7 +86,13 @@ function drawMood(date,mood){
   }
   const badge=dayButton?.parentElement.querySelector(`.mood-badge[data-owner="${identity}"] .mood-icon[data-mood="${mood}"]`);
   if(!badge)return;
-  badge.classList.add('mood-drawing');
+  animateMood(badge);
+}
+const animatedMoodIcons=new WeakSet();
+function animateMood(icon){
+ if(!icon||animatedMoodIcons.has(icon)||reducedCalendarMotion.matches||$('#view-calendar').hidden)return;
+ animatedMoodIcons.add(icon);
+ icon.animate(crayonReveal,{duration:420,easing:'ease-out'});
 }
 let activeRules=Cloud.state.rules;
 let year=new Date().getFullYear(),month=new Date().getMonth();
@@ -171,6 +177,8 @@ function render(){
         const mark=document.createElement('span');
         mark.className='mood-badge';mark.dataset.owner=mood.owner;mark.title=moodDescription(mood);
         mark.append(moodIcon(mood.mood));strip.append(mark);
+        const oldIcon=previous?.cell.querySelector(`.mood-badge[data-owner="${mood.owner}"] .mood-icon`);
+        if(previous&&oldIcon?.dataset.mood!==mood.mood)animateMood(mark.firstElementChild);
       }
       number.setAttribute('aria-label',number.getAttribute('aria-label')+'，'+moods.map(moodDescription).join('，'));
       cell.append(strip);
