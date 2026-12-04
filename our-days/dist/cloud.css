@@ -1,6 +1,11 @@
-body[data-auth=locked]>main{display:none}
+body:not([data-auth=ready])>main{display:none}
+@media(prefers-reduced-motion:no-preference){
+ body[data-auth=ready]>main{animation:entry-appear 180ms ease-out}
+ @keyframes entry-appear{from{opacity:.55}to{opacity:1}}
+}
 #site-tour-open{border:0;background:transparent;color:#77717f;font:inherit;font-size:12px;padding:6px 8px;border-radius:6px;white-space:nowrap}
 #site-tour-open:hover{background:#f1f0ff;color:#5753c7}
+body[data-view=whiteboard] #site-tour-open{display:none}
 #site-tour{position:fixed;inset:0;z-index:10000;isolation:isolate}
 #site-tour[hidden]{display:none}
 .tour-shade{position:absolute;inset:0;width:100%;height:100%;fill:#242231a8}
@@ -43,12 +48,23 @@ body[data-auth=locked]>main{display:none}
 .tour-sample-date strong{display:grid;place-items:center;width:45px;height:45px;border:2px solid #9c8dc4;border-radius:48% 53% 45% 51%;font-size:22px;font-weight:500}
 @media(max-width:600px){.tour-example{grid-template-columns:1fr 20px 1fr;gap:7px;padding:12px;margin-top:12px}.tour-example-label{grid-column:1/-1;font-size:10px}.tour-sample-note{font-size:14px;line-height:1.6;text-align:center}.tour-sample-arrow{transform:rotate(-90deg)}.tour-sample-date{gap:5px;font-size:12px}.tour-sample-date strong{width:32px;height:32px;font-size:18px;flex:none}}
 #tour-wait:not([hidden])::before{content:'';display:inline-block;width:12px;height:12px;margin-right:8px;border:2px solid #ded9ec;border-top-color:#8e80bd;border-radius:50%;vertical-align:-2px}
+#tour-wait[data-error=true]::before{display:none}
 @media(prefers-reduced-motion:no-preference){#tour-wait:not([hidden])::before{animation:tour-spin .8s linear infinite}.tour-sample-date strong{animation:tour-attention .7s ease-out .4s 2}.tour-sample-note{animation:tour-note .55s ease-out both}@keyframes tour-spin{to{transform:rotate(360deg)}}@keyframes tour-attention{50%{transform:scale(1.12);border-color:#6965db}}@keyframes tour-note{from{opacity:0;clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0)}}}
 @media(max-width:600px){.tour-card{padding:16px}.tour-card h2{font-size:17px}.tour-card p{font-size:13px}.tour-actions{margin-top:16px}.header-right{gap:5px}#site-tour-open{padding:5px}}
-#auth-screen{min-height:100dvh;display:grid;place-items:center;padding:28px;background:#fffefb}
-.auth-card{width:min(100%,360px);padding:28px;background:#fff;border:1px solid #efedf4;border-radius:12px;box-shadow:0 4px 24px #29213f06}
-.auth-card h1{font-size:23px;font-weight:500;margin:0 0 12px}
-#auth-description{font-size:13px;color:#82798c;margin:0 0 20px}
+#auth-screen{min-height:100dvh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 33%,#f2edff 0,transparent 62%),#fffdf9}
+.auth-card{width:min(100%,360px);padding:26px 28px;background:#fff;border:1px solid #eee8f3;border-radius:16px;box-shadow:0 10px 36px #4737630a}
+.auth-card h1,.board-entry h2{color:#3f3654;font-size:21px;font-weight:600;margin:0 0 8px;line-height:1.45}
+#auth-description,.board-entry p{font-size:13px;color:#716782;margin:0}
+#auth-form{margin-top:18px}
+#auth-retry,#board-retry{margin-top:18px;padding:8px 14px;border:0;border-radius:8px;background:#eee9fc;color:#554696;font-size:13px}
+body[data-auth=checking] .entry-status::before,body[data-auth=loading] .entry-status::before,.board-entry[data-state=loading] .auth-card::before{
+ content:"";display:block;width:26px;height:4px;margin-bottom:16px;border-radius:4px;background:#a694d0
+}
+.whiteboard{position:relative}
+.board-entry{position:absolute;inset:40px 0 0;z-index:2;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 50% 32%,#f4effc,transparent 65%),#fffefb}
+.board-entry .auth-card{width:min(100%,330px)}
+body[data-tour-active=true] .board-entry{display:none}
+body:not([data-tour-active=true]) .whiteboard:has(.board-entry:not([hidden])) #board-save-status{visibility:hidden}
 .auth-card label{display:flex;flex-direction:column;gap:6px;margin:12px 0;font-size:13px;color:#786f83}
 .auth-card input,.auth-card select,#password-form input{width:100%;min-height:38px;padding:8px 10px;border:1px solid #e5e1ec;border-radius:6px;background:#fff;font:inherit;color:#4e455c}
 .auth-card input:focus,.auth-card select:focus,#password-form input:focus{outline:2px solid #d8d3fa;outline-offset:1px}

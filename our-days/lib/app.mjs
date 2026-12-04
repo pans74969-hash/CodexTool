@@ -78,14 +78,20 @@ function moodCatalog(asset,filename){
 async function staticContent(file,template,assetPaths,getStatic){
  let content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
  if(template){
-  const version=hash(Buffer.concat(await Promise.all(assetPaths.map(asset=>readFile(asset).catch(()=>Buffer.alloc(0)))))).slice(0,16);
+  const assets=await Promise.all(assetPaths.map(asset=>readFile(asset).catch(()=>Buffer.alloc(0))));
+  const version=hash(Buffer.concat(assets)).slice(0,16);
   let html=content.toString('utf8');
   if(template==='calendar'){
-   const preloads=appScripts.slice(0,3).map(name=>'<link rel="preload" as="script" href="'+name+'">').join('');
+   let preloads=appScripts.slice(0,3).map(name=>'<link rel="preload" as="script" href="'+name+'">').join('');
+   const calendarStyle=assets[appAssets.indexOf('calendar.css')].toString('utf8');
+   const moodSheet=calendarStyle.match(/url\(['"]?(mood-crayon\.svg(?:\?v=\d+)?)['"]?\)/)?.[1];
+   if(moodSheet)preloads+='<link rel="preload" as="image" href="'+moodSheet+'">';
    const moodFile=path.join(path.dirname(file),'moods.js');
    const moods=moodCatalog(await getStatic(moodFile),moodFile);
    html=calendarShell(html,moods).replace('</head>','<meta name="app-version" content="'+version+'">'+preloads+'</head>');
-   html=html.replace('data-src="/editor.html"','data-src="/editor.html?v='+version+'"');
+   const editor=assets[appAssets.indexOf('editor.html')].toString('utf8');
+   const modules=[...editor.matchAll(/rel="modulepreload" href="(\/editor\/chunks\/[^"\/]+-[A-Z0-9]{8}\.js)"/g)].map(match=>match[1]);
+   html=html.replace('data-src="/editor.html"','data-src="/editor.html?v='+version+'" data-warm-modules="'+modules.join(' ')+'"');
   }
   html=html.replace(/ (src|href)="([^"?]+\.(?:css|js))"/g,(match,attr,url)=>{
    if(template==='editor'&&!editorAssets.includes(url.replace(/^\//,'')))return match;
@@ -238,6 +244,8 @@ export async function createApp(options={}){
  if(!document('board'))putDocument('board',{elements:[],files:{}},'system');
  if(!document('rules'))putDocument('rules',[],'system');
  const configured=()=>!!db.prepare('SELECT 1 FROM users LIMIT 1').get();
+ const tutorialCompleted=id=>!!document('tutorial-completed:'+id)?.value;
+ const viewerState=(viewer,csrf)=>({...state(),viewer,csrf,tutorialCompleted:tutorialCompleted(viewer.id)});
  const audit=(actor,action,target)=>db.prepare('INSERT INTO audit(actor,action,target,created_at) VALUES(?,?,?,?)').run(actor,action,target,Date.now());
  const streams=new Map(),attempts=new Map();let hashing=0,backupPending=null,cachedBoard;
  function notify(kind){for(const [res,session]of streams){if(!db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(session,Date.now())){res.end();streams.delete(res);}else res.write('event: update\ndata: '+JSON.stringify({kind,time:Date.now()})+'\n\n');}}
@@ -372,7 +380,7 @@ export async function createApp(options={}){
    }
    const url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=route.startsWith('/api/')?session(req,res,expected.startsWith('https:')):null;
    const includeState=url.searchParams.get('initial')==='1';
-   const withInitial=value=>includeState&&value.user?{...value,initialState:{...state(),viewer:value.user,csrf:value.csrf}}:value;
+   const withInitial=value=>includeState&&value.user?{...value,initialState:viewerState(value.user,value.csrf)}:value;
    if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
    if(route==='/api/session'&&method==='GET'){json(res,200,withInitial({configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null}));return;}
    if(route==='/api/login-proof'&&method==='GET'){
@@ -408,10 +416,14 @@ export async function createApp(options={}){
     db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(next,auth.user_id);db.prepare('DELETE FROM leases WHERE session_id IN(SELECT id FROM sessions WHERE user_id=?)').run(auth.user_id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(auth.user_id);audit(auth.user_id,'password','account');notify('lease');json(res,200,newSession(res,auth.user_id,expected.startsWith('https:')));return;
    }
    if(route==='/api/state'&&method==='GET'){
-    const payload=JSON.stringify({...state(),viewer:{id:auth.user_id,name:auth.name},csrf:auth.csrf});
+    const payload=JSON.stringify(viewerState({id:auth.user_id,name:auth.name},auth.csrf));
     const etag='W/"'+hash(payload)+'"';
     if(req.headers['if-none-match']===etag){res.writeHead(304,{ETag:etag});res.end();return;}
     res.writeHead(200,{'Content-Type':'application/json; charset=utf-8',ETag:etag});res.end(payload);return;
+   }
+   if(route==='/api/tutorial/complete'&&method==='POST'){
+    if(!tutorialCompleted(auth.user_id))putDocument('tutorial-completed:'+auth.user_id,true,auth.user_id);
+    json(res,200,{tutorialCompleted:true});return;
    }
    if(route==='/api/events'&&method==='GET'){
     if(!eventsEnabled){res.writeHead(204);res.end();return;}

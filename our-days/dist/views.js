@@ -2,9 +2,56 @@
 (()=>{
  const names=['calendar','whiteboard'];
  const liveFrame=document.getElementById('excalidraw-frame');
+ const boardEntry=document.getElementById('board-entry'),boardRetry=document.getElementById('board-retry');
+ let boardTimeout,boardSlowTimeout;
+ const boardUsedKey='our-days.whiteboard-opened';
  const tutorialFrame=document.createElement('iframe');tutorialFrame.id='tutorial-frame';tutorialFrame.title='白板操作引导';tutorialFrame.hidden=true;liveFrame.after(tutorialFrame);
  let frame=liveFrame,touring=false;
  let currentPopover=null;
+
+ function updateBoardEntry(state){
+  boardEntry.dataset.state=state;
+  boardEntry.hidden=state==='ready';
+  boardRetry.hidden=state!=='error';
+  liveFrame.inert=state!=='ready';
+  document.getElementById('board-entry-title').textContent=state==='error'?'白板暂时打不开':'正在打开白板';
+  document.getElementById('board-entry-message').textContent=state==='error'?'请检查网络后重新打开。':'正在准备编辑器和共享内容。';
+ }
+ function finishBoardEntry(state){
+  clearTimeout(boardTimeout);clearTimeout(boardSlowTimeout);
+  if(state==='ready'||boardEntry.dataset.state==='loading')updateBoardEntry(state);
+ }
+ function openWhiteboard(){
+  updateBoardEntry('loading');
+  try{localStorage.setItem(boardUsedKey,'yes');}catch{}
+  if(window.OurDaysTiming)performance.mark('our-days: 打开白板');
+  window.Cloud.prefetchBoard();
+  liveFrame.src=liveFrame.dataset.src;
+  boardSlowTimeout=setTimeout(()=>{
+   if(boardEntry.dataset.state==='loading')document.getElementById('board-entry-message').textContent='加载比平时慢一些，你也可以先回日历。';
+  },6000);
+  boardTimeout=setTimeout(()=>finishBoardEntry('error'),20000);
+ }
+ boardRetry.onclick=openWhiteboard;
+ liveFrame.addEventListener('load',()=>{
+  const doc=liveFrame.contentDocument;
+  if(liveFrame.hasAttribute('src')&&doc?.URL!=='about:blank'&&!doc?.getElementById('root'))finishBoardEntry('error');
+ });
+ window.addEventListener('message',event=>{
+  if(event.origin!==location.origin||event.source!==liveFrame.contentWindow||event.data?.source!=='our-days-editor')return;
+  if(event.data.type==='board-ready')finishBoardEntry('ready');
+  if(event.data.type==='board-load-error')finishBoardEntry('error');
+ });
+ function warmWhiteboard(){
+  const connection=navigator.connection;
+  if(document.hidden||document.body.dataset.view!=='calendar'||document.body.dataset.auth!=='ready'||liveFrame.hasAttribute('src'))return;
+  if(connection?.saveData||connection?.effectiveType&&connection.effectiveType!=='4g')return;
+  try{if(localStorage.getItem(boardUsedKey)!=='yes')return;}catch{return;}
+  for(const href of liveFrame.dataset.warmModules?.split(' ').filter(Boolean)||[]){
+   const link=document.createElement('link');link.rel='prefetch';link.href=href;link.fetchPriority='low';
+   document.head.append(link);
+  }
+ }
 
  function closePopover(panel,restoreFocus=false){
   if(!currentPopover||(panel&&panel!==currentPopover.panel))return;
@@ -63,18 +110,24 @@
   if(name==='whiteboard'&&window.Cloud?.user&&document.body.dataset.auth==='ready'){
    if(!frame.hasAttribute('src')){
     if(touring){frame.src='/tutorial.html?v='+(document.querySelector('meta[name=app-version]')?.content||'current');}
-    else{window.Cloud.prefetchBoard();frame.src=frame.dataset.src;}
+    else openWhiteboard();
     document.getElementById('board-save-status').textContent='白板加载需要稍等…';
    }
   }
  }
  for(const name of names){const tab=document.getElementById('tab-'+name);tab.onclick=()=>{if(location.hash!=='#'+name){history.pushState(null,'','#'+name);}show(name);};tab.onkeydown=e=>{let next;if(e.key==='ArrowRight'||e.key==='ArrowLeft')next=names[1-names.indexOf(name)];else if(e.key==='Home')next=names[0];else if(e.key==='End')next=names[1];if(next){e.preventDefault();document.getElementById('tab-'+next).focus();document.getElementById('tab-'+next).click();}};}
- window.addEventListener('popstate',()=>show(location.hash.slice(1)));
- window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
+ window.addEventListener('popstate',()=>{if(!touring)show(location.hash.slice(1));});
+ window.addEventListener('hashchange',()=>{if(!touring)show(location.hash.slice(1));});
  show(location.hash.slice(1));
 
  // The tour observes the real editor DOM. It never creates frames or changes notes.
- const tourKey=()=>window.Cloud?.user?.id?'our-days-tour-v7:'+window.Cloud.user.id:null;
+ const tourKey=id=>'our-days-tour-v8-completed:'+id;
+ const completedHere=new Set();
+ function hasCompletedTour(id){
+  if(completedHere.has(id))return true;
+  if(typeof Cloud.state.tutorialCompleted==='boolean')return Cloud.state.tutorialCompleted;
+  try{return localStorage.getItem(tourKey(id))==='yes';}catch{return false;}
+ }
  const help=document.createElement('button');
  help.id='site-tour-open';help.type='button';help.textContent='使用引导';
  help.setAttribute('aria-haspopup','dialog');help.setAttribute('aria-controls','site-tour');
@@ -96,8 +149,8 @@
   {view:'calendar',selector:()=>'.day.today .mood-badge[data-owner="'+window.Cloud.user.id+'"]',title:'心情就显示在今天这里',text:'你刚选的表情会留在今天的日期下面。想换时，再选一个就好。'},
   {celebration:true,title:'恭喜你学会使用我们的记录网站了',text:'愿我们长长久久，感情一直好好的。'}
  ];
- let step=0,active=false,raf=0,returnFocus=null,previousOverflow='',previousInert=false,startedAt=0,activeTourKey=null,stepReady=false,lastFocus=0,tourStartedAt=0;
- el('tour-close').hidden=true;
+ let step=0,active=false,raf=0,returnFocus=null,previousOverflow='',previousInert=false,startedAt=0,stepReady=false,lastFocus=0,tourReturnHash='';
+ let tourRequired=false,tourUser=null,completing=false,completionError='';
  const motion=()=>!matchMedia('(prefers-reduced-motion: reduce)').matches;
  let practiceProgress={tool:false,draw:false,jump:false,mood:false},cueAudio=null;
  function cue(kind='click',unlock=false){
@@ -109,6 +162,8 @@
   }catch{}
  }
  const taskStatus=document.createElement('p');taskStatus.id='tour-task-status';taskStatus.setAttribute('role','status');el('tour-description').after(taskStatus);
+ const retryTour=document.createElement('button');retryTour.type='button';retryTour.id='tour-retry';retryTour.textContent='重新加载这一步';retryTour.hidden=true;el('tour-next').before(retryTour);
+ retryTour.onclick=()=>{if(steps[step].view==='whiteboard')tutorialFrame.removeAttribute('src');renderStep();};
  const replay=document.createElement('button');replay.type='button';replay.textContent='再放一次';replay.hidden=true;el('tour-next').before(replay);replay.onclick=()=>celebrate();
  function advancePractice(action){
   if(!practiceProgress[action])cue('success');
@@ -176,24 +231,29 @@
  function enterAnimation(delay=0){if(motion())card.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],{delay,duration:260,easing:'ease-out',fill:'backwards'});}
  function focusFrame(item){if(item.frameName&&frame.contentWindow){frame.contentWindow.postMessage({source:'our-days-cloud',type:'tour-focus',name:item.frameName},location.origin);lastFocus=performance.now();}}
  function closeTour(completed=false){
-  if(!active)return;
-  if(completed!==true&&performance.now()-tourStartedAt<60000)return;
+  if(!active||tourRequired&&!completed)return;
+  leaveTour();
+ }
+ function leaveTour(){
   active=false;cancelAnimationFrame(raf);tour.hidden=true;
   clearCelebration();
   frame.contentWindow?.postMessage({source:'our-days-cloud',type:'tour-clear'},location.origin);
   touring=false;tutorialFrame.hidden=true;tutorialFrame.removeAttribute('src');liveFrame.hidden=false;frame=liveFrame;
   tour.querySelector('.tour-example')?.remove();
-  document.querySelector('main').inert=previousInert;document.body.style.overflow=previousOverflow;
+  document.querySelector('main').inert=previousInert||document.body.dataset.auth!=='ready';document.body.style.overflow=previousOverflow;
+  document.querySelector('.page-header').inert=false;
   delete document.body.dataset.tourActive;
   window.dispatchEvent(new CustomEvent('tour-sound-state',{detail:{active:false}}));
-  show(location.hash.slice(1));
-  try{if(activeTourKey)localStorage.setItem(activeTourKey,'seen');}catch{}
+  history.replaceState(null,'',location.pathname+location.search+tourReturnHash);
+  show(tourReturnHash.slice(1));
   if(returnFocus?.isConnected&&!returnFocus.closest('[hidden]'))returnFocus.focus({preventScroll:true});
  }
- function startTour(){
+ function startTour({required=false}={}){
   if(active)return;
-  closePopover();active=true;step=0;returnFocus=document.activeElement;activeTourKey=tourKey();
-  tourStartedAt=performance.now();el('tour-close').hidden=true;
+  closePopover();active=true;step=0;returnFocus=document.activeElement;tourReturnHash=location.hash;
+  tourRequired=required;tourUser=Cloud.user.id;completing=false;completionError='';
+  el('tour-close').hidden=required;
+  document.querySelector('.page-header').inert=true;
   practiceProgress={tool:false,draw:false,jump:false,mood:false};
   touring=true;liveFrame.hidden=true;tutorialFrame.hidden=false;frame=tutorialFrame;
   document.body.dataset.tourActive='true';
@@ -201,6 +261,19 @@
   previousOverflow=document.body.style.overflow;previousInert=document.querySelector('main').inert;
   document.body.style.overflow='hidden';document.querySelector('main').inert=true;
   tour.hidden=false;renderStep();
+ }
+ async function completeTour(){
+  if(!tourRequired){closeTour(true);return;}
+  if(completing)return;
+  const id=tourUser;
+  completing=true;completionError='';el('tour-next').disabled=true;
+  try{
+   if(typeof Cloud.state.tutorialCompleted==='boolean')await Cloud.request('/api/tutorial/complete',{method:'POST',timeoutMs:12000});
+   else localStorage.setItem(tourKey(id),'yes');
+   completedHere.add(id);
+   if(active&&tourUser===id)closeTour(true);
+  }catch{if(active&&tourUser===id)completionError='暂时保存不了引导进度，请重试。';}
+  finally{if(tourUser===id)completing=false;}
  }
  function renderStep({keepEditorFocus=false}={}){
   cancelAnimationFrame(raf);const item=steps[step];startedAt=performance.now();stepReady=false;lastFocus=0;
@@ -235,7 +308,7 @@
  }
  function layoutTour(){
   if(!active)return;
-  el('tour-close').hidden=performance.now()-tourStartedAt<60000;
+  if(document.body.dataset.auth!=='ready'){leaveTour();return;}
   const item=steps[step],raw=targetBounds(item);
   if(!raw&&item.frameName&&performance.now()-lastFocus>1000)focusFrame(item);
   const width=document.documentElement.clientWidth,height=window.visualViewport?.height||innerHeight;
@@ -257,10 +330,14 @@
    enterAnimation(380);
    if(item.celebration)celebrate();
   }
-  el('tour-wait').hidden=!waiting;
-  el('tour-wait').textContent=performance.now()-startedAt>15000?'加载比平时慢一些，请再稍等。':'白板加载需要稍等，准备好就会继续。';
+  const delayed=waiting&&performance.now()-startedAt>12000;
+  retryTour.hidden=!delayed;
+  el('tour-wait').hidden=!waiting&&!completing&&!completionError;
+  el('tour-wait').dataset.error=String(!!completionError);
+  el('tour-wait').textContent=completionError||(completing?'正在保存引导进度…':delayed?'这一步还没有加载完成，可以重新加载。':'正在准备引导。');
   const taskPending=!!item.action&&!practiceProgress[item.action];
-  el('tour-next').disabled=waiting||taskPending;
+  el('tour-next').disabled=waiting||taskPending||completing;
+  if(item.celebration)el('tour-next').textContent=completionError?'重试保存':completing?'保存中…':'完成';
   taskStatus.hidden=!item.action||waiting;
   taskStatus.textContent=taskPending?({tool:'点一下画框按钮',draw:'框住文字后就能继续',jump:'点右侧的「谈心记录」',mood:'点选一个表情'})[item.action]:'完成了！';
   const shade=tour.querySelector('.tour-shade');shade.style.width=width+'px';shade.style.height=height+'px';shade.setAttribute('preserveAspectRatio','none');shade.setAttribute('viewBox',`0 0 ${width} ${height}`);
@@ -296,7 +373,7 @@
  }
  el('tour-close').onclick=()=>closeTour();
  el('tour-back').onclick=()=>{if(step>0){step--;renderStep();}};
- el('tour-next').onclick=()=>{if(el('tour-next').disabled)return;if(step===steps.length-1)closeTour(true);else{step++;renderStep();}};
+ el('tour-next').onclick=()=>{if(el('tour-next').disabled)return;if(step===steps.length-1)completeTour();else{step++;renderStep();}};
  tour.addEventListener('keydown',event=>{
   if(event.key==='Escape'){event.preventDefault();closeTour();}
   if(event.key==='Tab'){
@@ -307,8 +384,9 @@
   }
  });
  window.addEventListener('session-ready',()=>{
-  const key=tourKey();if(!key){show(location.hash.slice(1));return;}
-  let seen=false;try{seen=localStorage.getItem(key)==='seen';}catch{}
-  if(!seen)startTour();else show(location.hash.slice(1));
+  const id=Cloud.user?.id;
+  if(active&&tourUser!==id)leaveTour();
+  if(id&&!hasCompletedTour(id))startTour({required:true});
+  else {show(location.hash.slice(1));setTimeout(warmWhiteboard,700);}
  });
 })();

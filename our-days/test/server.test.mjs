@@ -176,6 +176,17 @@ test('two-person server: auth, shared data, leases, migration and verified resto
   const hash=app.db.prepare('SELECT password_hash FROM users WHERE id=\'me\'').get().password_hash;assert(!hash.includes('test-pass'));assert.match(hash,/^[a-f0-9]{32}:[a-f0-9]{128}$/);
   assert.equal((await call('/api/meetings/2026-12-25',{actor:'me',method:'PUT',headers:{'X-CSRF-Token':'bad'}})).status,403);
  });
+ await t.test('tutorial completion is persisted separately for each account',async()=>{
+  assert.equal((await call('/api/state',{actor:'me'})).data.tutorialCompleted,false);
+  assert.equal((await call('/api/state',{actor:'partner'})).data.tutorialCompleted,false);
+  assert.equal((await call('/api/tutorial/complete',{method:'POST'})).status,401);
+  const completed=await call('/api/tutorial/complete',{method:'POST',actor:'me',body:{user:'partner'}});
+  assert.deepEqual(completed.data,{tutorialCompleted:true});
+  assert.equal((await call('/api/tutorial/complete',{method:'POST',actor:'me'})).status,200);
+  assert.equal((await call('/api/session?initial=1',{actor:'me'})).data.initialState.tutorialCompleted,true);
+  assert.equal((await call('/api/state',{actor:'partner'})).data.tutorialCompleted,false);
+ });
+
  await t.test('each account can change and clear only its own mood for today',async()=>{
   const initial=(await call('/api/state',{actor:'me'})).data;
   const route='/api/moods/'+initial.moodToday;
@@ -340,8 +351,11 @@ test('static board resources compress and revalidate without caching private API
  assert.equal(unchanged.status,304);assert.equal(unchanged.headers.vary,'Accept-Encoding');assert.equal(unchanged.body.length,0);
 
  const site=await get('/');
+ assert.match(site.body.toString(),/<main aria-busy="true" hidden inert>/);
  const frame=site.body.toString().match(/data-src="(\/editor\.html\?v=[a-f0-9]{16})"/)?.[1];
  assert.ok(frame);
+ const warmModules=site.body.toString().match(/data-warm-modules="([^"]+)"/)?.[1].split(' ');
+ assert.ok(warmModules?.length);
  const page=await get(frame);
  assert.equal(page.headers['cdn-cache-control'],'no-store');
  const script=page.body.toString().match(/src="(\/editor\/editor\.js\?v=[a-f0-9]{16})"/)?.[1];
@@ -352,6 +366,8 @@ test('static board resources compress and revalidate without caching private API
  assert.equal(editorScript.headers['cdn-cache-control'],'no-store');
  const chunk=page.body.toString().match(/href="(\/editor\/chunks\/[^"]+)"/)?.[1];
  assert.ok(chunk);assert.match((await get(chunk)).headers['cache-control'],/immutable/);
+ assert.ok(warmModules.includes(chunk));
+ assert.ok(warmModules.every(asset=>page.body.toString().includes('href="'+asset+'"')));
  const session=await get('/api/session',{'Accept-Encoding':'br'});
  assert.equal(session.headers['cache-control'],'no-store');assert.equal(session.headers['content-encoding'],undefined);
  const attachment=await get('/api/assets/'+'0'.repeat(64),{'Accept-Encoding':'br'});

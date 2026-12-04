@@ -210,7 +210,6 @@ $('#prev-month').onclick=()=>changeMonth(-1);
 $('#next-month').onclick=()=>changeMonth(1);
 $('#calendar-today').onclick=()=>changeMonth(0,true);
 window.addEventListener('cloud-state',e=>{activeRules=e.detail.rules;identity=Cloud.user.id;showRuleFeedback();render();});
-window.addEventListener('session-ready',replayCalendarMarks);
 window.addEventListener('view-change',event=>{
   if(event.detail!=='calendar')stopCalendarDrawing();
   else if(document.body.dataset.view!=='calendar')replayCalendarMarks();
