@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <filter id="crayon" x="-9%" y="-9%" width="118%" height="118%" color-interpolation-filters="sRGB">
+      <feTurbulence baseFrequency=".16 .24" numOctaves="3" seed="13" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="3.8" xChannelSelector="R" yChannelSelector="G" result="edge"/>
+      <feColorMatrix in="grain" values="0 0 0 0 1  0 0 0 0 .97  0 0 0 0 .9  0 0 0 .16 0" result="wax"/>
+      <feComposite in="wax" in2="edge" operator="in"/>
+      <feComposite in2="edge" operator="over"/>
+    </filter>
+  </defs>
+  <g filter="url(#crayon)">
+    <path fill="#f6a9ba" d="M31.5 56.4C27 52.8 17.3 46.5 10.4 39.7 5.6 34.9 3.3 30.3 3.7 24.5 4.3 15.4 9.6 10 16.5 9.7c6.6-.4 11.4 3 15.2 8.8 4-6.2 9.8-9.7 16-9 7.5.8 12.2 7.6 12.1 15.4-.1 5.7-3.4 11.3-8.3 16.1-6.5 6.3-15.9 13.6-20 15.4Z"/>
+    <path fill="#ed91aa" opacity=".57" d="M58.6 28.4c-2 9.3-15.8 20.6-27.1 28-5.1-4.1-14.9-10.4-21.7-17.4 7.7 6 15.8 10 21.9 13.8 10.8-6.7 25.3-19.1 26.9-24.4Z"/>
+    <path fill="none" stroke="#ffced6" stroke-width="3.1" stroke-linecap="round" d="M9.9 21.9q2.4-6.7 8-7.5m2.8.2 1.9.7"/>
+  </g>
+</svg>

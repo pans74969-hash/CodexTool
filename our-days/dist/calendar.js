@@ -135,10 +135,10 @@ function render(){
     number.onclick=()=>openDatePopover(number,date);
 
     if(entry){
-      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 44 44');svg.setAttribute('aria-hidden','true');svg.classList.add('meeting-heart');
-      const heart=document.createElementNS(svg.namespaceURI,'path');
-      heart.setAttribute('d','M 22 39 C 18 35 3 25 3 15 C 3 5 15 2 22 11 C 29 2 41 5 41 15 C 41 25 26 35 22 39 Z');
-      svg.append(heart);number.append(svg);
+      const heart=document.createElement('img');
+      heart.className='meeting-heart';heart.src='meeting-heart-crayon.svg';heart.alt='';heart.draggable=false;
+      const dayNumber=document.createElement('span');dayNumber.className='meeting-date-number';dayNumber.textContent=number.textContent;
+      number.replaceChildren(heart,dayNumber);
     }
     addRuleShapes(number,events,!!entry);
     if(moods.length){
