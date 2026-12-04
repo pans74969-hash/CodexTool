@@ -10,17 +10,26 @@ window.EXCALIDRAW_ASSET_PATH='/editor/';
 const cloud=parent.Cloud,actor=cloud.user.id,DRAFT='our-days.cloud-draft.v2.'+actor,LEGACY='our-days.cloud-draft.v1',VIEW='our-days.viewport.v1';
 const report=(type,value,extra={})=>parent.postMessage({source:'our-days-editor',type,value,...extra},location.origin);
 let apiRef,model,latestFiles={},knownFiles={},leases=[],selected=[],applying=false,masked=new Map(),assetsDB,timer,draftTimer,retryTimer,saving=null,inFlight=null,lockBusy=false,lockAgain=false,lockTimer,lastSelection='',lastCollaborators='',setRecovery=()=>{},setBlocked=()=>{},legacyDraft=null,processingImage=false;
-let photosLoading=false,photosFailed=false,photoRetryTimer,pendingPhotoLoads=0;
-function hydratePhotos(promise){
- const counted=Object.keys(knownFiles).length>0;if(counted)pendingPhotoLoads++;photosLoading=pendingPhotoLoads>0;photosFailed=false;
- promise.then(loaded=>{
-  latestFiles={...Object.fromEntries(loaded.map(file=>[file.id,file])),...latestFiles};
-  if(counted)pendingPhotoLoads--;photosLoading=pendingPhotoLoads>0;photosFailed=false;
-  apiRef?.addFiles(Object.values(latestFiles));status();
- }).catch(()=>{
-  if(counted)pendingPhotoLoads--;photosLoading=pendingPhotoLoads>0;photosFailed=true;status();
-  clearTimeout(photoRetryTimer);photoRetryTimer=setTimeout(()=>hydratePhotos(cloud.loadFiles(knownFiles)),5000);
- });
+const pendingPhotos=new Map();
+let photoRetryTimer;
+const missingPhotos=()=>Object.fromEntries(Object.entries(knownFiles).filter(([id,file])=>!latestFiles[id]&&pendingPhotos.get(id)!==file.assetId));
+async function hydratePhotos(files,start=onFile=>cloud.loadFiles(files,onFile)){
+ const entries=Object.entries(files);
+ if(!entries.length)return;
+ for(const [id,file] of entries)pendingPhotos.set(id,file.assetId);
+ try{
+  await start((file,assetId)=>{
+   if(knownFiles[file.id]?.assetId!==assetId||latestFiles[file.id])return;
+   latestFiles[file.id]=file;
+   if(document.body.dataset.boardReady==='true')apiRef?.addFiles([file]);
+  });
+ }catch{
+  clearTimeout(photoRetryTimer);
+  photoRetryTimer=setTimeout(()=>hydratePhotos(missingPhotos()),5000);
+ }finally{
+  for(const [id,file] of entries)if(pendingPhotos.get(id)===file.assetId)pendingPhotos.delete(id);
+  status();
+ }
 }
 let polling=false,viewportTimer,viewportSnapshot,storedViewport;
 function saveViewport(){
@@ -35,7 +44,7 @@ async function draftFiles(){const db=await openAssets();return new Promise((reso
 function personalView(){try{const saved=JSON.parse(localStorage.getItem(VIEW)||localStorage.getItem('our-days.excalidraw.v1')||'{}');return {...saved.appState,...(saved.fontSizeVersion===1?{}:{currentItemFontSize:28})};}catch{return{currentItemFontSize:28};}}
 const normalized=board=>({...board,elements:restoreElements(board.elements,null)});
 function persist(){if(!model?.dirty.size)return;try{localStorage.setItem(DRAFT,JSON.stringify(model.draft(actor,latestFiles)));}catch{report('status','本机存储失败，请导出草稿');}}
-function status(){if(model?.conflicts.size){setRecovery(true);report('status','有对象冲突，本机草稿已保留');}else if(model?.dirty.size)report('status',saving?'同步中':'待同步');else report('status',photosLoading?'白板已就绪 · 照片加载中':photosFailed?'白板已就绪 · 照片稍后重试':'已同步');}
+function status(){if(model?.conflicts.size){setRecovery(true);report('status','有对象冲突，本机草稿已保留');}else if(model?.dirty.size)report('status',saving?'同步中':'待同步');else report('status',pendingPhotos.size?'白板已就绪 · 照片加载中':Object.keys(missingPhotos()).length?'白板已就绪 · 照片稍后重试':'已同步');}
 function paint(){
  if(!apiRef||!model)return;
  const foreign=leases.filter(item=>item.clientId!==cloud.clientId||item.owner!==actor),locked=new Set([...foreign.map(item=>item.id),...model.conflicts]);masked=new Map();
@@ -46,14 +55,13 @@ function paint(){
 }
 async function receive(board,ack){
  if(!model||board.revision<model.remote.revision)return;
- const missing=Object.fromEntries(Object.entries(board.files).filter(([id])=>!latestFiles[id]));
  knownFiles=board.files;leases=board.objectLeases||[];
- if(Object.keys(missing).length)hydratePhotos(cloud.loadFiles(missing));
+ hydratePhotos(missingPhotos());
  model.receive(normalized(board),ack);paint();
  if(model.dirty.size)persist();else{localStorage.removeItem(DRAFT);if(!legacyDraft)localStorage.removeItem(LEGACY);setRecovery(false);}status();if(ack)scheduleLocks();
 }
 const initialScene=(async()=>{
- const {board,files}=await (cloud.openBoard?.()??cloud.request('/api/board').then(board=>({board,files:cloud.loadFiles(board.files)})));
+ const {board,watchFiles}=await cloud.openBoard();
  knownFiles=board.files;leases=board.objectLeases||[];model=new ObjectBoard(normalized(board));
  let draft;try{draft=JSON.parse(localStorage.getItem(DRAFT)||localStorage.getItem(LEGACY)||'null');}catch{}
  if(draft){
@@ -61,8 +69,8 @@ const initialScene=(async()=>{
   else if(draft.revision===board.revision){model.observe(restoreElements(draft.elements,null));latestFiles={...await draftFiles().catch(()=>({})),...latestFiles};}
   else legacyDraft=draft;
  }
- hydratePhotos(Promise.resolve(files));
- return {elements:structuredClone(model.elements),files:latestFiles,appState:{currentItemFontFamily:2,currentItemFontSize:28,...personalView(),viewBackgroundColor:'#fffefb',activeTool:{type:'hand',customType:null,locked:false,lastActiveTool:null}}};
+ hydratePhotos(missingPhotos(),watchFiles);
+ return {elements:structuredClone(model.elements),files:{...latestFiles},appState:{currentItemFontFamily:2,currentItemFontSize:28,...personalView(),viewBackgroundColor:'#fffefb',activeTool:{type:'hand',customType:null,locked:false,lastActiveTool:null}}};
 })();
 function desired(){return [...new Set([...selected,...(model?.changes||[]).map(e=>e.id)])].filter(id=>!model.conflicts.has(id)&&!leases.some(l=>l.id===id&&(l.clientId!==cloud.clientId||l.owner!==actor)));}
 async function updateLocks(){

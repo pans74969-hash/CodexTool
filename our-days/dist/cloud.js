@@ -74,12 +74,18 @@
   const board=await request('/api/board');
   timing?.measure('白板 · 场景数据',startedAt);
   const filesStartedAt=timing&&performance.now();
-  const files=loadFiles(board.files).then(loaded=>{
-   timing?.measure('白板 · 附件准备',filesStartedAt);
-   return loaded;
-  });
+  const ready=[];
+  let onFile;
+  const files=loadFiles(board.files,(file,assetId)=>{
+   if(onFile)onFile(file,assetId);else ready.push([file,assetId]);
+  }).finally(()=>timing?.measure('白板 · 附件准备',filesStartedAt));
   files.catch(()=>{});
-  return {board,files};
+  return {board,watchFiles(callback){
+   onFile=callback;
+   for(const [file,assetId] of ready)callback(file,assetId);
+   ready.length=0;
+   return files;
+  }};
  }
  function prefetchBoard(){
   if(!boardPrefetch||boardPrefetch.token!==csrf){
@@ -129,17 +135,20 @@
   }).finally(()=>{if(downloads.get(assetId)===download)downloads.delete(assetId);});
   downloads.set(assetId,download);return download;
  }
- async function loadFiles(files){
-  const entries=Object.entries(files),result=new Array(entries.length);
+ async function loadFiles(files,onFile){
+  const entries=Object.entries(files),session=csrf;
   let next=0,failed=false;
   async function downloadImages(){
-   while(!failed&&next<entries.length){
-    const index=next++,[id,file]=entries[index];
-    try{result[index]={id,mimeType:file.mimeType,created:file.created,dataURL:await imageURL(file.assetId)};}catch(error){failed=true;throw error;}
+   while(session===csrf&&next<entries.length){
+    const [id,{mimeType,created,assetId}]=entries[next++];
+    try{
+     const dataURL=await imageURL(assetId);
+     if(session===csrf)onFile({id,mimeType,created,dataURL},assetId);
+    }catch{failed=true;}
    }
   }
   await Promise.all(Array.from({length:Math.min(3,entries.length)},downloadImages));
-  return result;
+  if(failed)throw Error('部分白板照片加载失败');
  }
  async function uploadSceneFiles(elements,files,known={}){
   const result={};for(const id of new Set(elements.filter(e=>!e.isDeleted&&e.type==='image').map(e=>e.fileId))){
