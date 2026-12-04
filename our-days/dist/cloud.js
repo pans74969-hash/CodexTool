@@ -1,6 +1,11 @@
 'use strict';
 (()=>{
- const get=id=>document.getElementById(id),clientId=crypto.randomUUID();
+ const get=id=>document.getElementById(id);
+ function randomId(){
+  if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+ }
+ const clientId=randomId();
  let user=null,csrf='',shared=null,events=null,started=false,appReady=null,stateSignature='',refreshing=null,stateTag='',boardPrefetch=null;
  const legacyKeys=['our-little-world.v1','our-days.rules.v1','our-days.excalidraw.v1','our-days.whiteboard.v1'];
  const $new=(tag,attrs={})=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);return node;};
@@ -147,7 +152,7 @@
   get('password-form').onsubmit=event=>{event.preventDefault();action(async()=>{const value=await request('/api/password',{method:'POST',body:{current:get('password-current').value,next:get('password-next').value}});csrf=value.csrf;get('password-form').reset();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);},'密码已更新，其他登录已退出');};
   get('account-logout').onclick=()=>action(async()=>{if(!await finishEditor())throw Error('白板还未同步，请先保存或导出草稿');await request('/api/logout',{method:'POST'});location.reload();},'');
  }
- function finishEditor(){const frame=get('excalidraw-frame');if(!frame.hasAttribute('src'))return Promise.resolve(true);return new Promise(resolve=>{const id=crypto.randomUUID(),timeout=setTimeout(()=>{window.removeEventListener('message',handler);resolve(false);},15000);function handler(event){if(event.origin===location.origin&&event.source===frame.contentWindow&&event.data?.source==='our-days-editor'&&event.data.type==='finished'&&event.data.id===id){clearTimeout(timeout);window.removeEventListener('message',handler);resolve(event.data.ok);}}window.addEventListener('message',handler);frame.contentWindow.postMessage({source:'our-days-cloud',type:'finish',id},location.origin);});}
+ function finishEditor(){const frame=get('excalidraw-frame');if(!frame.hasAttribute('src'))return Promise.resolve(true);return new Promise(resolve=>{const id=randomId(),timeout=setTimeout(()=>{window.removeEventListener('message',handler);resolve(false);},15000);function handler(event){if(event.origin===location.origin&&event.source===frame.contentWindow&&event.data?.source==='our-days-editor'&&event.data.type==='finished'&&event.data.id===id){clearTimeout(timeout);window.removeEventListener('message',handler);resolve(event.data.ok);}}window.addEventListener('message',handler);frame.contentWindow.postMessage({source:'our-days-cloud',type:'finish',id},location.origin);});}
  async function start(initialState){
   const wasStarted=started;
   stateTag='';
