@@ -42,6 +42,8 @@
 .rule-shape path{stroke-width:1.8}
 .day-events{margin-top:3px;line-height:1.3}
 .day-events span{font-size:13px;color:#655672}
+.event-shape{width:.88em;height:.88em;margin-right:.25em;vertical-align:-.08em;overflow:visible;pointer-events:none}
+.event-shape path{fill:none;stroke:currentColor;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
 .legend{margin-top:8px}
 #date-popover{padding:15px;border-radius:9px;box-shadow:0 6px 24px #29213f14,0 1px 4px #29213f08}
 #popover-owner{color:#867b93}
