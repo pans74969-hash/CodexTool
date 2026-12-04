@@ -11,7 +11,8 @@ export default function TutorialPractice({mode}){
  const [initial]=useState(()=>({elements:convertToExcalidrawElements([{id:'tour-note',type:'text',x:0,y:0,text:'每月20号谈心日',fontSize:28,fontFamily:2}],{regenerateIds:false}),appState:{viewBackgroundColor:'#fffefb',currentItemFontSize:28,currentItemFontFamily:2,activeTool:{type:'selection'}}}));
  useEffect(()=>{
   if(!api)return;
-  if(mode==='draw'&&api.getAppState().activeTool.type!=='frame')api.setActiveTool({type:'frame'});
+  if(mode==='draw')api.setActiveTool({type:'frame',locked:true});
+  else if(api.getAppState().activeTool.locked)api.setActiveTool({type:'selection',locked:false});
   positioned.current=null;
   const move=()=>{
    const note=api.getSceneElements().find(e=>e.id==='tour-note'),state=api.getAppState();
