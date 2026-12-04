@@ -30,9 +30,16 @@ let savedRules=Cloud.state.rules,ruleTimer;
 let activeRules=savedRules;
 let year=new Date().getFullYear(),month=new Date().getMonth(),selectedDate='',animateDate='',isMarking=false;
 let monthTransition;
+function renderMeetingSync({pending,failed}={}){
+  const banner=$('#meeting-sync-status'),message=$('#meeting-sync-message');
+  const text=failed?'见面日未保存，已恢复原状态。':pending?'见面日同步中…':'';
+  banner.hidden=!text;
+  banner.dataset.failed=String(!!failed);
+  if(message.textContent!==text)message.textContent=text;
+  $('#meeting-sync-retry').hidden=!failed;
+}
 function render(){
   closeDatePopover();
-  const sync=Cloud.state.meetingSync||{},syncStatus=$('#meeting-sync-status');syncStatus.hidden=!sync.pending&&!sync.failed;$('#meeting-sync-message').textContent=sync.failed?'有操作未保存，已恢复原状态':sync.pending?'同步中…':'';$('#meeting-sync-retry').hidden=!sync.failed;
   const next=nearestMeeting(meetings);meetingDate=next?.date||'';meetingBy=next?.by||'';meetingPlace=next?.place||'';
   $('#today').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
   $('#meeting-label').textContent=meetingDate&&dayDiff(meetingDate,localDate())<0?'上次见面':'下次见面';
@@ -76,9 +83,9 @@ function changeMonth(direction,toToday=false){
 $('#prev-month').onclick=()=>changeMonth(-1);
 $('#next-month').onclick=()=>changeMonth(1);
 $('#calendar-today').onclick=()=>changeMonth(0,true);
-window.addEventListener('cloud-state',e=>{meetings=e.detail.meetings;activeRules=e.detail.rules;identity=Cloud.user.id;if(!isMarking){showRuleFeedback();render();}});
+window.addEventListener('cloud-state',e=>{meetings=e.detail.meetings;activeRules=e.detail.rules;identity=Cloud.user.id;renderMeetingSync(e.detail.meetingSync);if(!isMarking){showRuleFeedback();render();}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!isMarking)render();});
-setInterval(()=>{if(!isMarking&&!$('#date-popover').matches(':popover-open'))render();},60000);render();
+setInterval(()=>{if(!isMarking&&!$('#date-popover').matches(':popover-open'))render();},60000);renderMeetingSync(Cloud.state.meetingSync);render();
 
 
 function closeDatePopover(){const pop=$('#date-popover');if(pop.matches(':popover-open'))pop.hidePopover();if(anchorButton)anchorButton.setAttribute('aria-expanded','false');}

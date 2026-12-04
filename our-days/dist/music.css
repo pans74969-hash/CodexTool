@@ -1,5 +1,4 @@
 .header-right{display:flex;align-items:center;gap:16px;min-width:0}
-body[data-view=whiteboard] #board-save-status{margin-left:0}
 #music-player{display:flex;align-items:center;gap:2px;padding:3px;border:1px solid #efedf4;border-radius:8px;background:#fff;flex-shrink:0}
 #music-player button{display:grid;place-items:center;width:29px;height:29px;padding:0;border:0;border-radius:5px;background:transparent;color:#777080}
 #music-player button:hover{background:#f1f0ff;color:#6965db}

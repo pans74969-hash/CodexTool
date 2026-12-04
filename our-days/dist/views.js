@@ -5,7 +5,6 @@
   if(!names.includes(name))name='calendar';
   const pop=document.getElementById('date-popover');if(pop.matches(':popover-open'))pop.hidePopover();
   for(const view of names){const active=view===name,tab=document.getElementById('tab-'+view);tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;document.getElementById('view-'+view).hidden=!active;}
-  document.getElementById('board-save-status').hidden=name!=='whiteboard';
   window.dispatchEvent(new CustomEvent('view-change',{detail:name}));
   document.body.dataset.view=name;document.title=name==='calendar'?'日历':'白板';
   if(name==='whiteboard'){

@@ -5,7 +5,7 @@
  const legacyKeys=['our-little-world.v1','our-days.rules.v1','our-days.excalidraw.v1','our-days.whiteboard.v1'];
  const $new=(tag,attrs={})=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);return node;};
  const auth=$new('section',{id:'auth-screen','aria-label':'登录'});
- auth.innerHTML='<div class="auth-card"><h1 id="auth-title">正在连接</h1><p id="auth-description"></p><form id="auth-form"><div id="login-fields"><label>姓名<input id="login-name" name="username" type="text" autocomplete="username" maxlength="30" required></label><label>密码<input id="login-password" name="password" type="password" required autocomplete="current-password" maxlength="128"></label></div><div id="setup-fields" hidden><label>第一位姓名<input id="setup-me-name" maxlength="30" required></label><label>第一位密码<input id="setup-me-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label>第二位姓名<input id="setup-partner-name" maxlength="30" required></label><label>第二位密码<input id="setup-partner-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label id="setup-token-label" hidden>初始化口令<input id="setup-token" type="password" autocomplete="off"></label></div><p id="auth-error" role="alert"></p><button id="auth-submit" type="submit">重试连接</button></form><button id="legacy-export-login" class="quiet-button" type="button">导出本机旧数据</button></div>';
+ auth.innerHTML='<div class="auth-card"><h1 id="auth-title">正在连接</h1><p id="auth-description"></p><form id="auth-form"><div id="login-fields"><label>姓名<input id="login-name" name="username" type="text" autocomplete="username" maxlength="30" required></label><label>密码<input id="login-password" name="password" type="password" required autocomplete="current-password" maxlength="128"></label></div><div id="setup-fields" hidden><label>第一位姓名<input id="setup-me-name" maxlength="30" required></label><label>第一位密码<input id="setup-me-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label>第二位姓名<input id="setup-partner-name" maxlength="30" required></label><label>第二位密码<input id="setup-partner-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label id="setup-token-label" hidden>初始化口令<input id="setup-token" type="password" autocomplete="off"></label></div><p id="auth-error" role="alert"></p><button id="auth-submit" type="submit">重试连接</button></form></div>';
  document.body.append(auth);
  let setup=false,connected=false;
  const meetingSync=new MeetingSync({send:op=>{if(user?.id!==op.by)throw Error('账号已切换，请重新操作');return request('/api/meetings/'+op.date,{method:op.clear?'DELETE':'PUT',keepalive:true});},changed:()=>publishState(),saved:value=>updateState(value)});
@@ -36,7 +36,6 @@
   return {format:'our-days-backup',version:1,board:{elements:board.elements||[],files:board.files||{}},imageFiles,meetings:meetings.map(item=>({...item,by:['me','partner'].includes(item.by)?item.by:'me'})),rules:parsed['our-days.rules.v1']?.rules||[],music:music?.blob?{name:music.name,dataURL:await blobDataURL(music.blob)}:null,legacy:{localStorage:raw},draft:localStorage.getItem('our-days.cloud-draft.v1')};
  }
  function download(value,name){const url=URL.createObjectURL(new Blob([JSON.stringify(value)],{type:'application/json'})),a=$new('a',{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
- async function exportLocal(){download(await localPackage(),'本机旧数据-'+new Date().toISOString().slice(0,10)+'.json');}
  async function upload(blob,name='附件'){return request('/api/assets',{method:'POST',body:blob,headers:{'Content-Type':blob.type||'application/octet-stream','X-File-Name':encodeURIComponent(name)}});}
  async function assetBlob(id){return (await request('/api/assets/'+id,{raw:true})).blob();}
  async function loadFiles(files){const result=[];for(const [id,file]of Object.entries(files)){result.push({id,mimeType:file.mimeType,created:file.created,dataURL:await blobDataURL(await assetBlob(file.assetId))});}return result;}
@@ -53,11 +52,6 @@
   let music=null;if(value.music?.dataURL){const asset=await upload(await (await fetch(value.music.dataURL)).blob(),value.music.name);music={assetId:asset.assetId,name:value.music.name};}
   const state=await request('/api/migrate',{method:'POST',body:{board:{elements:value.board.elements,files},meetings:value.meetings||[],rules:value.rules||[],music,legacy:value.legacy||{}}});updateState(state);window.dispatchEvent(new Event('cloud-board-refresh'));return state;
  }
- async function exportShared(){
-  const value=await request('/api/export'),imageFiles=Object.fromEntries((await loadFiles(value.board.files)).map(file=>[file.id,file]));
-  const music=value.state.music?{name:value.state.music.name,dataURL:await blobDataURL(await assetBlob(value.state.music.assetId))}:null;
-  download({format:'our-days-backup',version:1,board:value.board,imageFiles,meetings:value.state.meetings,rules:value.state.rules,music,legacy:value.legacy,draft:localStorage.getItem('our-days.cloud-draft.v1')},'共享数据-'+new Date().toISOString().slice(0,10)+'.json');
- }
  window.Cloud={request,clientId,get user(){return user;},get state(){return shared;},refresh,upload,assetBlob,loadFiles,uploadSceneFiles,
   meeting(date,clear){return meetingSync.change(date,clear,user.id);},
   retryMeetings(){return meetingSync.retry();},
@@ -66,21 +60,18 @@
   async renew(token){return request('/api/board/lease',{method:'POST',body:{clientId},headers:{'X-Edit-Lease':token}});},
   async release(token){return request('/api/board/lease',{method:'DELETE',headers:{'X-Edit-Lease':token}});},
   async saveBoard(value,token){return request('/api/board',{method:'PUT',body:value,headers:{'X-Edit-Lease':token}});},
-  exportLocal,exportShared,migratePackage
+  migratePackage
  };
- get('legacy-export-login').onclick=()=>exportLocal().catch(error=>{get('auth-error').textContent=error.message;});
  function accountUI(){
   const button=$new('button',{id:'account-toggle',type:'button','aria-label':'账号与备份','aria-controls':'account-panel','aria-expanded':'false'});button.textContent=user.name;get('music-player').before(button);
   const panel=$new('section',{id:'account-panel',popover:'auto','aria-label':'账号与备份'});
-  panel.innerHTML='<strong id="account-name"></strong><button id="migration-local" type="button">迁移此浏览器的旧数据</button><button id="local-backup" type="button">导出本机旧数据</button><button id="migration-import" type="button">导入备份到空白空间</button><input id="migration-file" type="file" accept="application/json,.json" hidden><button id="shared-backup" type="button">导出共享数据</button><button id="server-backup" type="button">创建服务器备份</button><details><summary>修改密码</summary><form id="password-form"><input id="password-current" type="password" placeholder="原密码" aria-label="原密码" autocomplete="current-password"><input id="password-next" type="password" placeholder="新密码，至少6位" aria-label="新密码" autocomplete="new-password" minlength="6" maxlength="128" required><button type="submit">保存新密码</button></form></details><button id="account-logout" type="button">退出登录</button><p id="account-feedback" role="status"></p>';
+  panel.innerHTML='<strong id="account-name"></strong><button id="migration-local" type="button">迁移此浏览器的旧数据</button><button id="migration-import" type="button">导入备份到空白空间</button><input id="migration-file" type="file" accept="application/json,.json" hidden><button id="server-backup" type="button">创建服务器备份</button><details><summary>修改密码</summary><form id="password-form"><input id="password-current" type="password" placeholder="原密码" aria-label="原密码" autocomplete="current-password"><input id="password-next" type="password" placeholder="新密码，至少6位" aria-label="新密码" autocomplete="new-password" minlength="6" maxlength="128" required><button type="submit">保存新密码</button></form></details><button id="account-logout" type="button">退出登录</button><p id="account-feedback" role="status"></p>';
   document.body.append(panel);get('account-name').textContent=user.name;
   button.onclick=()=>{if(panel.matches(':popover-open'))panel.hidePopover();else{panel.showPopover();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=r.bottom+10+'px';}};
   panel.addEventListener('toggle',event=>button.setAttribute('aria-expanded',String(event.newState==='open')));
   window.addEventListener('resize',()=>{if(panel.matches(':popover-open'))panel.hidePopover();});
   async function action(fn,message){get('account-feedback').textContent='处理中…';for(const button of panel.querySelectorAll('button'))button.disabled=true;try{await fn();get('account-feedback').textContent=message;}catch(error){get('account-feedback').textContent=error.message;}finally{for(const button of panel.querySelectorAll('button'))button.disabled=false;updateState(shared);}}
   get('migration-local').onclick=()=>action(async()=>{const value=await localPackage();download(value,'迁移前备份-'+Date.now()+'.json');await migratePackage(value);},'迁移完成，原数据已保留');
-  get('local-backup').onclick=()=>action(exportLocal,'已导出本机旧数据');
-  get('shared-backup').onclick=()=>action(exportShared,'已导出共享数据');
   get('server-backup').onclick=()=>action(()=>request('/api/backup',{method:'POST'}),'服务器备份已创建');
   get('migration-import').onclick=()=>{get('migration-file').value='';get('migration-file').click();};
   get('migration-file').onchange=()=>{const file=get('migration-file').files[0];if(file)action(async()=>{if(file.size>250*1024*1024)throw Error('备份文件过大');await migratePackage(JSON.parse(await file.text()));},'导入完成');};
@@ -116,7 +107,7 @@
   for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=setup;
   for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=!setup;
   get('setup-token').disabled=!setup||!session.setupTokenRequired;
-  get('legacy-export-login').hidden=!hasLocalData();get('auth-form').hidden=setup&&session.setupAllowed===false;if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start();
+  get('auth-form').hidden=setup&&session.setupAllowed===false;if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start();
  }
  get('auth-form').onsubmit=async event=>{
   event.preventDefault();get('auth-error').textContent='';get('auth-submit').disabled=true;
