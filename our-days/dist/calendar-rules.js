@@ -3,16 +3,23 @@
   const dateOf=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const dayIndex=s=>{const [y,m,d]=s.split('-').map(Number);return Date.UTC(y,m-1,d)/86400000;};
   const indexedDate=index=>new Date(index*86400000).toISOString().slice(0,10);
+  const relativeDays={今天:0,明天:1,后天:2};
   const isMeeting=rule=>/^见面(?:日)?(?:$|[\s，,:：、·（(])/.test(rule.title||'');
-  function parseLine(text,startDate){
+  function parseLine(text,startDate,recordedOn){
     const source=text.trim();if(!source)return null;
     const suffix=source.match(/(?:\s+|[（(])(?:用)?(五角星|星形|星星|方形|方框|正方形|圆圈|圆形)(?:标记|圈起来)?[）)]?$/);
     const shape=suffix?(/星/.test(suffix[1])?'star':/方/.test(suffix[1])?'square':'circle'):'circle';
     const content=suffix?source.slice(0,suffix.index).trim():source;
-    const dated=content.match(/^(\d{4})(?:年(\d{1,2})月(\d{1,2})[日号]|-(\d{1,2})-(\d{1,2}))\s*[，,:：、]?\s*(见面.*)$/);
-    if(dated&&isMeeting({title:dated[6]})){
+    const relative=content.match(/^(今天|明天|后天)\s*[，,:：、]?\s*(\S.*)$/);
+    if(relative||isMeeting({title:content})){
+      const date=relative?indexedDate(dayIndex(recordedOn)+relativeDays[relative[1]]):recordedOn;
+      const title=relative?relative[2].trim().replace(/^要\s*(?=见面)/,''):content;
+      return {source,shape,title,kind:'once',date,startDate:date,recordedOn};
+    }
+    const dated=content.match(/^(\d{4})(?:年(\d{1,2})月(\d{1,2})[日号]|-(\d{1,2})-(\d{1,2}))\s*[，,:：、]?\s*(\S.*)$/);
+    if(dated){
       const date=dated[1]+'-'+(dated[2]||dated[4]).padStart(2,'0')+'-'+(dated[3]||dated[5]).padStart(2,'0');
-      if(date<'1900-01-01'||indexedDate(dayIndex(date))!==date)return {source,error:'见面日期无效'};
+      if(date<'1900-01-01'||indexedDate(dayIndex(date))!==date)return {source,error:'日期无效'};
       return {source,shape,title:dated[6].trim(),kind:'once',date,startDate:date};
     }
     let m=content.match(/^每(?:(两|二|2)周|周|星期)(?:周|星期)?([一二三四五六日天])\s*[，,:：、]?\s*(.+)$/);
@@ -20,13 +27,20 @@
     m=content.match(/^每月\s*(\d{1,2})\s*(?:日|号)\s*[，,:：、]?\s*(.+)$/);
     if(m&&Number(m[1])>=1&&Number(m[1])<=31)return {source,shape,title:m[2].trim(),kind:'monthly',day:Number(m[1]),startDate};
     if(!/^每/.test(source))return {source,note:true};
-    return {source,error:'未识别。例：每周三谈心 / 每两周周六看电影 / 每月15日约会'};
+    return {source,error:'未识别。例：明天见面 / 每周五看电影 / 每月15日约会'};
   }
   function compile(text,previous=[],today=dateOf(new Date())){
-    const seen=new Set();return text.split('\n').map((line,index)=>{
-      if(!line.trim())return null;let old=previous.find(r=>r.source===line.trim()&&!r.error);let rule=parseLine(line,old?.startDate||today);
-      if(!old&&!rule.note&&!rule.error&&rule.kind!=='once'){old=previous.find(r=>!r.error&&!r.note&&r.title===rule.title&&r.kind===rule.kind&&r.weekday===rule.weekday&&r.interval===rule.interval&&r.day===rule.day);if(old)rule=parseLine(line,old.startDate);}
-      if(seen.has(rule.source))return {...rule,index,error:'重复规则，仅采用第一条'};seen.add(rule.source);return {...rule,index};
+    const blocks=typeof text==='string'?[{id:'',text}]:text;
+    const lines=blocks.flatMap(block=>block.text.split('\n').map(line=>({id:block.id,line})));
+    const seen=new Set();return lines.map(({id,line},index)=>{
+      const source=line.trim();if(!source)return null;
+      let old=previous.find(r=>r.source===source&&!r.error&&!r.recordedOn);
+      const recorded=previous.find(r=>r.source===source&&!r.error&&r.recordedOn&&r.recordId===id);
+      let rule=parseLine(line,old?.startDate||today,recorded?.recordedOn||today);
+      if(rule.recordedOn)rule.recordId=id;
+      if(!old&&!rule.note&&!rule.error&&rule.kind!=='once'){old=previous.find(r=>!r.error&&!r.note&&r.title===rule.title&&r.kind===rule.kind&&r.weekday===rule.weekday&&r.interval===rule.interval&&r.day===rule.day);if(old)rule=parseLine(line,old.startDate,today);}
+      const key=rule.recordedOn?JSON.stringify([id,source]):source;
+      if(seen.has(key))return {...rule,index,error:'重复规则，仅采用第一条'};seen.add(key);return {...rule,index};
     }).filter(Boolean);
   }
   function occursOn(r,date){
@@ -35,7 +49,14 @@
     if(r.kind==='monthly')return Number(date.slice(8))===r.day;
     const diff=dayIndex(date)-dayIndex(r.anchor);return diff>=0&&diff%(7*r.interval)===0;
   }
-  const occurrences=(rules,date)=>rules.filter(rule=>occursOn(rule,date));
+  function occurrences(rules,date){
+    const seen=new Set();
+    return rules.filter(rule=>{
+      if(!occursOn(rule,date)||seen.has(rule.source))return false;
+      seen.add(rule.source);
+      return true;
+    });
+  }
   function nearestMeeting(rules,today){
     let next='',previous='';
     for(const rule of rules.filter(isMeeting)){

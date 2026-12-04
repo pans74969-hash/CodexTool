@@ -9,6 +9,31 @@ import {brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {createApp} from '../lib/app.mjs';
 import {createBackup,restoreBackup} from '../lib/backup.mjs';
 
+test('relative whiteboard dates stay tied to each note’s first saved day',()=>{
+ const {compile,occurrences,nearestMeeting}=globalThis.CalendarRules;
+ const first={id:'first-note',text:'明天见面'};
+ const second={id:'second-note',text:'明天见面'};
+ const initial=compile([first],[],'2026-12-04');
+ const updated=compile([second,first],initial,'2026-12-06');
+ assert.deepEqual(updated.map(({recordedOn,date})=>[recordedOn,date]),[
+  ['2026-12-06','2026-12-07'],['2026-12-04','2026-12-05']
+ ]);
+ assert.equal(nearestMeeting(updated,'2026-12-06'),'2026-12-07');
+ assert.deepEqual(occurrences(updated,'2026-12-05').map(rule=>rule.recordId),['first-note']);
+ assert.deepEqual(compile([second,first],updated,'2026-12-08'),updated);
+ assert.equal(compile('后天看电影',[],'2026-12-31')[0].date,'2027-01-02');
+ const natural=compile('明天要见面',[],'2026-12-04');
+ assert.equal(natural[0].title,'见面');
+ assert.equal(nearestMeeting(natural,'2026-12-04'),'2026-12-05');
+ const sameDay=compile('见面\n今天散步\n项目备注',[],'2026-12-04');
+ assert.deepEqual(sameDay.slice(0,2).map(({recordedOn,date})=>[recordedOn,date]),[
+  ['2026-12-04','2026-12-04'],['2026-12-04','2026-12-04']
+ ]);
+ assert.equal(sameDay[2].note,true);
+ assert.deepEqual(compile('见面\n今天散步\n项目备注',sameDay,'2026-12-06'),sameDay);
+ assert.equal(compile('2026-12-15 看电影',[],'2026-12-31')[0].title,'看电影');
+});
+
 test('whiteboard meetings support single dates and recurring schedules',()=>{
  const {compile,isMeeting,occurrences,nearestMeeting}=globalThis.CalendarRules;
  const rules=compile('每周三谈心\n2026年12月15日见面\n每月31日见面\n2026-02-30 见面',[],'2026-12-04');

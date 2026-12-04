@@ -18,7 +18,27 @@ body[data-auth=locked]>main{display:none}
 #account-panel button:disabled{opacity:.4;cursor:wait}
 #password-form input{margin:4px 0;font-size:12px}#password-form button{color:#6965db}
 #account-feedback{font-size:12px;color:#8a7d96;margin:8px;line-height:1.7}#account-feedback:empty{display:none}
-#board-save-status{flex:none;padding:6px clamp(16px,3vw,24px);border-bottom:1px solid var(--line);background:var(--surface);color:#62576f;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.whiteboard-bar{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:0 clamp(12px,3vw,24px);border-bottom:1px solid var(--line);background:var(--surface)}
+#board-save-status{min-width:0;padding:6px 0;color:#62576f;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#board-guide-toggle{flex:none;min-height:38px;padding:0 7px;border:0;border-radius:7px;background:none;color:#6259a5;font-size:13px}
+#board-guide-toggle:hover,#board-guide-toggle[aria-expanded=true]{background:#f0edfa}
+#board-guide{position:fixed;inset:auto;margin:0;width:min(330px,calc(100vw - 24px));max-height:calc(100dvh - 106px);overflow:auto;padding:13px 16px 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:#595166;box-shadow:0 5px 22px #29213f17;font-size:13px}
+#board-guide:focus{outline:none}
+.board-guide-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.board-guide-heading h2{margin:0;color:#3f354a;font-size:16px;font-weight:600}
+#board-guide-close{min-height:34px;padding:0 8px;border:0;border-radius:6px;background:none;color:#6259a5;font-size:13px}
+#board-guide-close:hover{background:#f0edfa}
+#board-guide dl{margin:5px 0 0}
+#board-guide dt{margin-top:10px;color:#4a4057;font-weight:600}
+#board-guide dd{margin:2px 0 0;line-height:1.65}
+#board-guide .board-guide-section{margin:9px 0 4px;color:#4a4057;font-size:13px;font-weight:600}
+.board-guide-tools>div{display:grid;grid-template-columns:96px minmax(0,1fr);align-items:start;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+#board-guide .board-guide-tools dt{display:flex;align-items:center;gap:6px;margin:0}
+#board-guide .board-guide-tools dd{margin:0}
+.board-guide-tools svg{flex:none;width:21px;height:21px;color:#6259a5}
+#board-guide .board-guide-rules p{margin:5px 0}
+#board-guide .board-guide-rules ul{margin:5px 0;padding-left:20px}
+#board-guide kbd{padding:1px 4px;border:1px solid #eae5f0;border-radius:4px;background:#f9f7fc;font-size:12px}
 .header-right{gap:10px}
 @media(max-width:600px){.header-right{gap:6px}.page-header time{display:none}#board-edit{padding:3px 7px}#account-toggle{max-width:52px}}
 

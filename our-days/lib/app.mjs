@@ -304,9 +304,13 @@ export async function createApp(options={}){
   for(const element of value.elements)if(element.type==='image'&&!element.isDeleted&&!files[element.fileId])throw fail(400,'图片尚未上传');
   return {elements:value.elements,files};
  }
- function compileRules(scene,previous=document('rules').value){const text=scene.elements.filter(e=>!e.isDeleted&&e.type==='text'&&e.customData?.role!=='heading').map(e=>e.originalText??e.text??'').join('\n');return globalThis.CalendarRules.compile(text,previous,day());}
+ function compileRules(scene,previous=document('rules').value,today=day()){
+  const blocks=scene.elements.filter(e=>!e.isDeleted&&e.type==='text'&&e.customData?.role!=='heading').map(e=>({id:e.id,text:String(e.originalText??e.text??'')}));
+  return globalThis.CalendarRules.compile(blocks,previous,today);
+ }
  db.exec('BEGIN IMMEDIATE');try{
-  const savedRules=document('rules').value,compiledRules=compileRules(document('board').value,savedRules);
+  const boardDocument=document('board'),savedRules=document('rules').value;
+  const compiledRules=compileRules(boardDocument.value,savedRules,dateFormat.format(new Date(boardDocument.updated_at)));
   if(JSON.stringify(savedRules)!==JSON.stringify(compiledRules))putDocument('rules',compiledRules);
   db.exec('COMMIT');
  }catch(error){db.exec('ROLLBACK');db.close();throw error;}

@@ -48,6 +48,13 @@
  window.addEventListener('resize',reposition);
  window.addEventListener('scroll',reposition,{passive:true});
  window.SitePopovers={open:openPopover,close:closePopover,toggle:togglePopover,isOpen:panel=>currentPopover?.panel===panel};
+ const guide=document.getElementById('board-guide'),guideToggle=document.getElementById('board-guide-toggle');
+ guideToggle.onclick=()=>togglePopover(guide,guideToggle,()=>{
+  const bounds=guideToggle.getBoundingClientRect();
+  guide.style.left=Math.max(12,Math.min(bounds.right-guide.offsetWidth,innerWidth-guide.offsetWidth-12))+'px';
+  guide.style.top=bounds.bottom+6+'px';
+ });
+ document.getElementById('board-guide-close').onclick=()=>closePopover(guide,true);
  function show(name){
   if(!names.includes(name))name='calendar';
   if(document.body.dataset.view!==name)closePopover();
