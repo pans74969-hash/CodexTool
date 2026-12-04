@@ -130,6 +130,19 @@ test('embedded browsers can log in using a same-origin Referer when Origin is mi
   assert.equal(response.status,403);
   assert.equal((await response.json()).error,'请求来源无效');
  }
+ const proof=await fetch(origin+'/api/login-proof');
+ assert.equal(proof.headers.get('cache-control'),'no-store');
+ assert.match(proof.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);
+ const {token}=await proof.json(),cookie=proof.headers.get('set-cookie').split(';')[0];
+ const proofHeaders={Cookie:cookie,'X-Login-Proof':token};
+ assert.equal((await send('/api/login',me,{'X-Login-Proof':token})).status,403);
+ assert.equal((await send('/api/login',me,{Cookie:cookie})).status,403);
+ assert.equal((await send('/api/login',me,{...proofHeaders,Origin:'https://other.example'})).status,403);
+ assert.equal((await send('/api/login',me,{...proofHeaders,'Sec-Fetch-Site':'cross-site'})).status,403);
+ const loggedIn=await send('/api/login',me,proofHeaders);
+ assert.equal(loggedIn.status,200);
+ const {csrf}=await loggedIn.json(),sessionCookie=loggedIn.headers.get('set-cookie').split(';')[0];
+ assert.equal((await send('/api/logout',{}, {Cookie:sessionCookie,'X-CSRF-Token':csrf})).status,200);
 });
 
 test('two-person server: auth, shared data, leases, migration and verified restore',async t=>{

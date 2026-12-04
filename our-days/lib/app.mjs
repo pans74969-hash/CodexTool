@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
-import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
+import {randomBytes,createHash,createHmac,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFile,writeFile,mkdir,stat,readdir,lstat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -287,7 +287,25 @@ export async function createApp(options={}){
   if(loopback&&!req.fromPublicTunnel&&!forwarded&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host))return 'http://'+host;
   throw fail(403,'访问来源不匹配');
  }
- function authorizeWrite(req,auth,expected){
+ const loginProofKey=randomBytes(32),loginProofLifetime=5*60;
+ const loginProofCookie=expected=>expected.startsWith('https:')?'__Host-our_days_login':'our_days_login';
+ const signLoginProof=value=>createHmac('sha256',loginProofKey).update(value).digest('hex');
+ function issueLoginProof(res,expected){
+  const expires=Math.floor(Date.now()/1000)+loginProofLifetime;
+  const value=expires+'.'+randomBytes(24).toString('hex');
+  const token=value+'.'+signLoginProof(value);
+  res.setHeader('Set-Cookie',loginProofCookie(expected)+'='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+loginProofLifetime+(expected.startsWith('https:')?'; Secure':''));
+  json(res,200,{token});
+ }
+ function validLoginProof(req,expected){
+  const token=req.headers['x-login-proof'];
+  const match=typeof token==='string'&&token.match(/^(\d{10}\.([a-f0-9]{48}))\.([a-f0-9]{64})$/);
+  if(!match||Number(match[1].slice(0,10))<=Math.floor(Date.now()/1000))return false;
+  const cookieName=loginProofCookie(expected)+'=';
+  const cookie=req.headers.cookie?.split(';').map(item=>item.trim()).find(item=>item.startsWith(cookieName))?.slice(cookieName.length);
+  return cookie===token&&timingSafeEqual(Buffer.from(match[3],'hex'),Buffer.from(signLoginProof(match[1]),'hex'));
+ }
+ function authorizeWrite(req,auth,expected,allowLoginProof=false){
   const requestOrigin=req.headers.origin,fetchSite=req.headers['sec-fetch-site'];
   let sameOrigin=requestOrigin===expected;
   if(requestOrigin===undefined||requestOrigin==='null'){
@@ -296,10 +314,10 @@ export async function createApp(options={}){
    if(typeof referer==='string'){
     try{sameOrigin=new URL(referer).origin===expected;}catch{}
    }else{
-    sameOrigin=fetchSite==='same-origin';
+    sameOrigin=fetchSite==='same-origin'||(auth&&req.headers['x-csrf-token']===auth.csrf)||(allowLoginProof&&validLoginProof(req,expected));
    }
   }
-  if(!sameOrigin||fetchSite==='cross-site')throw fail(403,'请求来源无效');
+  if(!sameOrigin||fetchSite==='cross-site')throw fail(403,'请求来源无效',{code:'invalid-origin'});
   if(auth&&req.headers['x-csrf-token']!==auth.csrf)throw fail(403,'登录校验失败，请刷新');
  }
  async function guardedHash(fn){if(hashing>=2)throw fail(429,'请稍后再试');hashing++;try{return await fn();}finally{hashing--;}}
@@ -337,7 +355,11 @@ export async function createApp(options={}){
    const withInitial=value=>includeState&&value.user?{...value,initialState:{...state(),viewer:value.user,csrf:value.csrf}}:value;
    if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
    if(route==='/api/session'&&method==='GET'){json(res,200,withInitial({configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null}));return;}
-   if(['POST','PUT','PATCH','DELETE'].includes(method))authorizeWrite(req,route==='/api/login'||route==='/api/setup'?null:auth,expected);
+   if(route==='/api/login-proof'&&method==='GET'){
+    if(req.headers['sec-fetch-site']==='cross-site')throw fail(403,'请求来源无效');
+    issueLoginProof(res,expected);return;
+   }
+   if(['POST','PUT','PATCH','DELETE'].includes(method))authorizeWrite(req,route==='/api/login'||route==='/api/setup'?null:auth,expected,route==='/api/login'&&method==='POST');
    if(route==='/api/setup'&&method==='POST'){
     if(configured())throw fail(409,'账号已创建，请登录');
     if(localSetupOnly&&expected===publicOrigin)throw fail(403,'请在运行网站的电脑本机创建账号');

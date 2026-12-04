@@ -196,9 +196,18 @@
   main.removeAttribute('aria-busy');
 
  }
+ async function signIn(credentials){
+  const route='/api/login?initial=1',options={method:'POST',body:credentials};
+  try{return await request(route,options);}
+  catch(error){
+   if(error.status!==403||error.data?.code!=='invalid-origin')throw error;
+   const {token}=await request('/api/login-proof');
+   return request(route,{...options,headers:{'X-Login-Proof':token}});
+  }
+ }
  get('auth-form').onsubmit=async event=>{
   event.preventDefault();get('auth-error').textContent='';get('auth-submit').disabled=true;
-  try{if(!connected){await connect();return;}const value=setup?await request('/api/setup?initial=1',{method:'POST',headers:{'X-Setup-Token':get('setup-token').value},body:{me:{name:get('setup-me-name').value,password:get('setup-me-password').value},partner:{name:get('setup-partner-name').value,password:get('setup-partner-password').value}}}):await request('/api/login?initial=1',{method:'POST',body:{name:get('login-name').value.trim(),password:get('login-password').value}});user=value.user;csrf=value.csrf;get('auth-form').reset();await start(value.initialState);}catch(error){get('auth-error').textContent=error.message;}finally{get('auth-submit').disabled=false;}
+  try{if(!connected){await connect();return;}const value=setup?await request('/api/setup?initial=1',{method:'POST',headers:{'X-Setup-Token':get('setup-token').value},body:{me:{name:get('setup-me-name').value,password:get('setup-me-password').value},partner:{name:get('setup-partner-name').value,password:get('setup-partner-password').value}}}):await signIn({name:get('login-name').value.trim(),password:get('login-password').value});user=value.user;csrf=value.csrf;get('auth-form').reset();await start(value.initialState);}catch(error){get('auth-error').textContent=error.message;}finally{get('auth-submit').disabled=false;}
  };
  setInterval(()=>{if(!document.hidden&&user&&document.body.dataset.auth==='ready')refresh().catch(()=>{});},15000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)refresh().catch(()=>{});});
