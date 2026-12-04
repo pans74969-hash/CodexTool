@@ -2,8 +2,8 @@
 (()=>{
  const get=id=>document.getElementById(id),audio=get('background-audio'),toggle=get('music-toggle'),settingsButton=get('music-settings'),panel=get('music-panel'),feedback=get('music-feedback');
  const KEY='our-days.music-settings.v1';
- let preferences={volume:.1,autoplay:true,quietVersion:1};
- try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');if(Number.isFinite(saved.volume))preferences.volume=Math.max(0,Math.min(saved.quietVersion===1?1:.1,saved.volume));if(typeof saved.autoplay==='boolean')preferences.autoplay=saved.autoplay;}catch{}
+ let preferences={volume:.1,autoplay:false,quietVersion:1,autoplayVersion:1};
+ try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');if(Number.isFinite(saved.volume))preferences.volume=Math.max(0,Math.min(saved.quietVersion===1?1:.1,saved.volume));if(saved.autoplayVersion===1&&typeof saved.autoplay==='boolean')preferences.autoplay=saved.autoplay;}catch{}
  let needsGesture=false,request=0,loading=true,playlistFailed=false;
  let tourActive=document.body.dataset.tourActive==='true',resumeAfterTour=tourActive&&preferences.autoplay;
  let playlist=[],trackIndex=0;

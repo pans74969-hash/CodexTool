@@ -44,15 +44,20 @@ async function storeAssets(files){const changed=Object.values(files||{}).filter(
 async function draftFiles(){const db=await openAssets();return new Promise((resolve,reject)=>{const req=db.transaction('files','readonly').objectStore('files').getAll();req.onsuccess=()=>resolve(Object.fromEntries(req.result.map(file=>[file.id,file])));req.onerror=()=>reject(req.error);});}
 function personalView(){try{const saved=JSON.parse(localStorage.getItem(VIEW)||localStorage.getItem('our-days.excalidraw.v1')||'{}');return {...saved.appState,...(saved.fontSizeVersion===1?{}:{currentItemFontSize:28})};}catch{return{currentItemFontSize:28};}}
 const normalized=board=>({...board,elements:restoreElements(board.elements,null)});
+const textEditIds=editing=>new Set(editing?[editing.id,...(editing.containerId?[editing.containerId]:[])]:[]);
 function persist(){if(!model?.dirty.size)return;try{localStorage.setItem(DRAFT,JSON.stringify(model.draft(actor,latestFiles)));}catch{report('status','本机存储失败，请导出草稿');}}
 function status(){if(model?.conflicts.size){setRecovery(true);report('status','有对象冲突，本机草稿已保留');}else if(model?.dirty.size)report('status',saving?'同步中':'待同步');else report('status',pendingPhotos.size?'白板已就绪 · 照片加载中':Object.keys(missingPhotos()).length?'白板已就绪 · 照片稍后重试':'已同步');}
 function paint(){
  if(!apiRef||!model)return;
+ const current=apiRef.getSceneElementsIncludingDeleted(),editing=textEditIds(apiRef.getAppState().editingTextElement);
+ // Keep the live text-tool placeholder and its container until Excalidraw commits them.
+ const draft=new Map(current.filter(element=>editing.has(element.id)).map(element=>[element.id,element]));
  const foreign=leases.filter(item=>item.clientId!==cloud.clientId||item.owner!==actor),locked=new Set([...foreign.map(item=>item.id),...model.conflicts]);masked=new Map();
- const elements=model.elements.map(element=>{if(!locked.has(element.id))return element;masked.set(element.id,element.locked);return {...element,locked:true};});
+ const elements=model.elements.map(element=>{if(draft.has(element.id))return draft.get(element.id);if(!locked.has(element.id))return element;masked.set(element.id,element.locked);return {...element,locked:true};});
+ for(const [id,element] of draft)if(!elements.some(item=>item.id===id))elements.push(element);
  const collaborators=new Map();for(const item of foreign){if(!collaborators.has(item.clientId))collaborators.set(item.clientId,{username:item.name,selectedElementIds:{}});collaborators.get(item.clientId).selectedElementIds[item.id]=true;}
  const selection=Object.fromEntries(Object.entries(apiRef.getAppState().selectedElementIds||{}).filter(([id])=>!locked.has(id)));
- const next={};if(JSON.stringify(apiRef.getSceneElementsIncludingDeleted())!==JSON.stringify(elements))next.elements=structuredClone(elements);const collaboratorSignature=JSON.stringify([...collaborators]);if(collaboratorSignature!==lastCollaborators){next.collaborators=collaborators;lastCollaborators=collaboratorSignature;}if(JSON.stringify(apiRef.getAppState().selectedElementIds)!==JSON.stringify(selection))next.appState={selectedElementIds:selection};if(!Object.keys(next).length)return;applying=true;try{apiRef.updateScene(next);}finally{applying=false;}
+ const next={};if(JSON.stringify(current)!==JSON.stringify(elements))next.elements=elements.map(element=>draft.get(element.id)??structuredClone(element));const collaboratorSignature=JSON.stringify([...collaborators]);if(collaboratorSignature!==lastCollaborators){next.collaborators=collaborators;lastCollaborators=collaboratorSignature;}if(JSON.stringify(apiRef.getAppState().selectedElementIds)!==JSON.stringify(selection))next.appState={selectedElementIds:selection};if(!Object.keys(next).length)return;applying=true;try{apiRef.updateScene(next);}finally{applying=false;}
 }
 async function receive(board,ack){
  if(!model||board.revision<model.remote.revision)return;
@@ -129,7 +134,7 @@ window.addEventListener('pagehide',()=>{saveViewport();persist();storeAssets(lat
 window.addEventListener('online',()=>{save().catch(()=>{});poll();});
 function App(){
  const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('hand'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
- useEffect(keepTextEditorAboveKeyboard,[]);
+ useEffect(()=>{if(api)return keepTextEditorAboveKeyboard(api);},[api]);
  useEffect(()=>{apiRef=api;setRecovery=setDraft;setBlocked=block;if(!api)return;let cancelled=false;
   initialScene.then(()=>{if(cancelled)return;paint();if(Object.keys(latestFiles).length)api.addFiles(Object.values(latestFiles));document.body.dataset.boardReady='true';if(legacyDraft){setDraft(true);block(true);report('status','有旧版未同步草稿');}else{status();if(model.dirty.size)save();}}).catch(error=>report('status',error.message));
   const message=async event=>{if(event.origin!==location.origin||event.source!==parent||event.data?.source!=='our-days-cloud')return;const data=event.data;
@@ -153,7 +158,12 @@ function App(){
    selected=[...new Set([...Object.keys(appState.selectedElementIds||{}).filter(id=>appState.selectedElementIds[id]),...(appState.editingTextElement?[appState.editingTextElement.id]:[])])];const selection=selected.slice().sort().join('|');if(selection!==lastSelection){lastSelection=selection;scheduleLocks();}
    if(elements.some(e=>!e.isDeleted&&e.type==='image'&&(!e.fileId||(!files[e.fileId]&&!knownFiles[e.fileId])))){processingImage=true;report('status','正在处理图片');return;}
    processingImage=false;latestFiles={...latestFiles,...files};
-   const canonical=restoreElements(elements.map(e=>masked.has(e.id)?{...e,locked:masked.get(e.id)}:e),null),previous=JSON.stringify(model.elements);if(JSON.stringify(canonical)===previous)return;
+   const editing=textEditIds(appState.editingTextElement),previous=JSON.stringify(model.elements);
+   const canonical=restoreElements(elements.flatMap(e=>{
+    if(editing.has(e.id))return model.elements.filter(item=>item.id===e.id);
+    return [masked.has(e.id)?{...e,locked:masked.get(e.id)}:e];
+   }),null);
+   if(JSON.stringify(canonical)===previous)return;
    model.observe(canonical);if(!model.dirty.size){status();return;}
    status();clearTimeout(draftTimer);draftTimer=setTimeout(()=>{persist();storeAssets(latestFiles).catch(()=>report('status','附件未存到本机，请保留页面'));},100);
    clearTimeout(timer);timer=setTimeout(()=>save().catch(()=>{}),350);scheduleLocks();
