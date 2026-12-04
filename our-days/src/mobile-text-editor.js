@@ -7,6 +7,10 @@ export function keepTextEditorAboveKeyboard(api){
  if(!viewport)return ()=>{};
  const root=document.getElementById('root');
  const reducedMotion=host.matchMedia('(prefers-reduced-motion: reduce)');
+ const origin=document.createElement('span');
+ origin.className='mobile-text-origin';origin.hidden=true;origin.setAttribute('aria-hidden','true');
+ root.append(origin);
+ let originTimer;
 
  const visibleHeight=()=>viewport.height*viewport.scale;
  const keyboardIsVisible=()=>Math.max(host.document.documentElement.clientHeight,restingHeight)-visibleHeight()>=100;
@@ -102,11 +106,18 @@ export function keepTextEditorAboveKeyboard(api){
    preview.replaceChildren(document.createTextNode(value.slice(0,cursor)),caret,document.createTextNode(value.slice(cursor)));
   }
   preview.hidden=false;
-  Object.assign(preview.style,{left:`${point.x-container.left}px`,top:`${point.y-container.top}px`,maxWidth:`${Math.max(16,maxX-point.x)}px`,
+  origin.hidden=true;
+  preview.dataset.empty=String(!value);
+  const availableWidth=Math.max(16,maxX-point.x);
+  const previewWidth=element.autoResize?availableWidth:Math.min(availableWidth,Math.max(element.fontSize*zoom,element.width*zoom));
+  preview.dataset.wrap=String(!element.autoResize);
+  Object.assign(preview.style,{left:`${point.x-container.left}px`,top:`${point.y-container.top}px`,width:`${previewWidth}px`,
    maxHeight:`${Math.max(element.fontSize*zoom*element.lineHeight,bottom-point.y)}px`,fontFamily:editor.style.fontFamily,fontSize:`${element.fontSize*zoom}px`,
    lineHeight:String(element.lineHeight),color:element.strokeColor});
   if(caret.offsetTop<preview.scrollTop)preview.scrollTop=caret.offsetTop;
   else if(caret.offsetTop+caret.offsetHeight>preview.scrollTop+preview.clientHeight)preview.scrollTop=caret.offsetTop+caret.offsetHeight-preview.clientHeight;
+  if(caret.offsetLeft<preview.scrollLeft)preview.scrollLeft=caret.offsetLeft;
+  else if(caret.offsetLeft+caret.offsetWidth>preview.scrollLeft+preview.clientWidth)preview.scrollLeft=caret.offsetLeft+caret.offsetWidth-preview.clientWidth;
  }
  function schedule(){if(!request)request=requestAnimationFrame(position);}
  function position(time){
@@ -138,24 +149,24 @@ export function keepTextEditorAboveKeyboard(api){
   }
   hadKeyboard=true;clearTimeout(submitTimer);
 
-  const available=bottom-top,width=Math.min(right-left-24,520);
-  const center=(left+right)/2-container.left,keyboardEdge=bottom-container.top-12;
-  const actionSpace=available>=110?46:0;
-  done.hidden=!actionSpace;
-  done.style.left=`${center+width/2}px`;
+  const available=bottom-top,dockWidth=Math.min(right-left-24,520);
+  const actionWidth=available>=80&&dockWidth>=170?72:0;
+  const width=dockWidth-actionWidth,center=(left+right-actionWidth)/2-container.left,keyboardEdge=bottom-container.top-12;
+  done.hidden=!actionWidth;
+  done.style.left=`${center+(dockWidth+actionWidth)/2}px`;
   done.style.top=`${keyboardEdge}px`;
   const style=editor.style;
   style.setProperty('--mobile-text-center',`${center}px`);
-  style.setProperty('--mobile-text-bottom',`${keyboardEdge-actionSpace}px`);
+  style.setProperty('--mobile-text-bottom',`${keyboardEdge}px`);
   style.setProperty('--mobile-text-width',`${width}px`);
-  const editorSpace=available-actionSpace-24;
+  const editorSpace=available-24;
   const editorHeight=Math.max(Math.min(48,editorSpace),Math.min(available*.5,editorSpace-58,200));
   style.setProperty('--mobile-text-max-height',`${editorHeight}px`);
   style.setProperty('--mobile-text-height','0px');
   editor.classList.add('mobile-keyboard-editor');
   style.setProperty('--mobile-text-height',`${editor.scrollHeight+2}px`);
   if(editor.selectionEnd===editor.value.length&&editor.scrollHeight>editor.clientHeight)editor.scrollTop=editor.scrollHeight;
-  showPosition(left,top,right,Math.max(top+12,bottom-12-actionSpace-editorHeight-8),container,time);
+  showPosition(left,top,right,Math.max(top+12,bottom-12-editorHeight-8),container,time);
  }
 
  function focus(event){
@@ -178,7 +189,16 @@ export function keepTextEditorAboveKeyboard(api){
   editor.addEventListener('compositionend',onComposition);
   schedule();
  }
+ function markOrigin(event){
+  if(editor||!mobile.matches||event.button!==0||!event.target.matches?.('canvas.interactive')||api.getAppState().activeTool.type!=='text')return;
+  const bounds=root.getBoundingClientRect();
+  origin.style.left=`${event.clientX-bounds.left}px`;
+  origin.style.top=`${event.clientY-bounds.top}px`;
+  origin.hidden=false;
+  clearTimeout(originTimer);originTimer=setTimeout(()=>{origin.hidden=true;},800);
+ }
  function blur(event){if(event.target===editor)clear();}
+ document.addEventListener('pointerdown',markOrigin,true);
  document.addEventListener('focusin',focus);
  document.addEventListener('focusout',blur);
  document.addEventListener('selectionchange',selectionChanged);
@@ -187,6 +207,8 @@ export function keepTextEditorAboveKeyboard(api){
  window.addEventListener('resize',schedule);
  return ()=>{
   clear();cancelAnimationFrame(request);
+  clearTimeout(originTimer);origin.remove();
+  document.removeEventListener('pointerdown',markOrigin,true);
   document.removeEventListener('focusin',focus);
   document.removeEventListener('focusout',blur);
   document.removeEventListener('selectionchange',selectionChanged);
