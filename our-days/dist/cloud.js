@@ -20,7 +20,7 @@
   let body=options.body;if(body&&!(body instanceof Blob)&&!(body instanceof ArrayBuffer)){headers['Content-Type']='application/json';body=JSON.stringify(body);}
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),60000);let response;try{response=await fetch(route,{...options,method,headers,body,signal:controller.signal,credentials:'same-origin'});}finally{clearTimeout(timeout);}
   if(response.status===304&&options.allowNotModified)return response;
-  if(!response.ok){let data;try{data=await response.json();}catch{}const error=Object.assign(Error(data?.error||'连接失败，请重试'),{status:response.status,data});if(response.status===401&&started){get('background-audio')?.pause();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);document.body.dataset.auth='locked';auth.hidden=false;get('auth-form').hidden=false;get('auth-retry').hidden=true;setup=false;get('auth-title').textContent='请重新登录';get('setup-fields').hidden=true;get('login-fields').hidden=false;get('auth-submit').textContent='登录';for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=false;for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=true;}throw error;}
+  if(!response.ok){let data;try{data=await response.json();}catch{}const error=Object.assign(Error(data?.error||'连接失败，请重试'),{status:response.status,data});if(response.status===401&&started){window.SitePopovers.close();get('background-audio')?.pause();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);document.body.dataset.auth='locked';auth.hidden=false;get('auth-form').hidden=false;get('auth-retry').hidden=true;setup=false;get('auth-title').textContent='请重新登录';get('setup-fields').hidden=true;get('login-fields').hidden=false;get('auth-submit').textContent='登录';for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=false;for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=true;}throw error;}
   if(options.raw)return response;return response.json();
  }
  function updateState(value){if(value.meetings&&value.meetings!==shared?.meetings)meetingSync.accept(value.meetings);publishState(value);}
@@ -138,13 +138,12 @@
   migratePackage
  };
  function accountUI(){
-  const button=$new('button',{id:'account-toggle',type:'button','aria-label':'账号与备份','aria-controls':'account-panel','aria-expanded':'false'});button.textContent=user.name;get('music-player').before(button);
-  const panel=$new('section',{id:'account-panel',popover:'auto','aria-label':'账号与备份'});
+  const button=$new('button',{id:'account-toggle',type:'button','aria-label':'账号与备份','aria-haspopup':'dialog','aria-controls':'account-panel','aria-expanded':'false'});button.textContent=user.name;get('music-player').before(button);
+  const panel=$new('section',{id:'account-panel',popover:'manual',tabindex:'-1',role:'dialog','aria-label':'账号与备份'});
   panel.innerHTML='<strong id="account-name"></strong><button id="migration-local" type="button">迁移此浏览器的旧数据</button><button id="migration-import" type="button">导入备份到空白空间</button><input id="migration-file" type="file" accept="application/json,.json" hidden><button id="server-backup" type="button">创建服务器备份</button><details><summary>修改密码</summary><form id="password-form"><input id="password-current" type="password" placeholder="原密码" aria-label="原密码" autocomplete="current-password"><input id="password-next" type="password" placeholder="新密码，至少6位" aria-label="新密码" autocomplete="new-password" minlength="6" maxlength="128" required><button type="submit">保存新密码</button></form></details><button id="account-logout" type="button">退出登录</button><p id="account-feedback" role="status"></p>';
   document.body.append(panel);get('account-name').textContent=user.name;
-  button.onclick=()=>{if(panel.matches(':popover-open'))panel.hidePopover();else{panel.showPopover();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=r.bottom+10+'px';}};
-  panel.addEventListener('toggle',event=>button.setAttribute('aria-expanded',String(event.newState==='open')));
-  window.addEventListener('resize',()=>{if(panel.matches(':popover-open'))panel.hidePopover();});
+  function positionPanel(){const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.right-panel.offsetWidth,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=r.bottom+10+'px';}
+  button.onclick=()=>window.SitePopovers.toggle(panel,button,positionPanel);
   async function action(fn,message){get('account-feedback').textContent='处理中…';for(const button of panel.querySelectorAll('button'))button.disabled=true;try{await fn();get('account-feedback').textContent=message;}catch(error){get('account-feedback').textContent=error.message;}finally{for(const button of panel.querySelectorAll('button'))button.disabled=false;updateState(shared);}}
   get('migration-local').onclick=()=>action(async()=>{const value=await localPackage();download(value,'迁移前备份-'+Date.now()+'.json');await migratePackage(value);},'迁移完成，原数据已保留');
   get('server-backup').onclick=()=>action(()=>request('/api/backup',{method:'POST'}),'服务器备份已创建');

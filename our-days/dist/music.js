@@ -18,11 +18,7 @@
   settingsButton.title=trackName?'音乐 · '+trackName:'音乐';
  }
  function positionPanel(){const r=settingsButton.getBoundingClientRect(),p=panel.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.right-p.width,innerWidth-p.width-12))+'px';panel.style.top=r.bottom+10+'px';}
- function openPanel(){if(!panel.matches(':popover-open'))panel.showPopover();positionPanel();}
- panel.addEventListener('toggle',e=>{settingsButton.setAttribute('aria-expanded',String(e.newState==='open'));});
- panel.addEventListener('keydown',e=>{if(e.key==='Escape'){panel.hidePopover();settingsButton.focus();}});
- settingsButton.addEventListener('click',()=>{if(panel.matches(':popover-open'))panel.hidePopover();else openPanel();});
- window.addEventListener('resize',()=>{if(panel.matches(':popover-open'))positionPanel();});
+ settingsButton.addEventListener('click',()=>window.SitePopovers.toggle(panel,settingsButton,positionPanel));
  async function playMusic(){
   if(!playlist.length)return;
   const attempt=++request;

@@ -15,7 +15,7 @@ function relativeDate(date,today=localDate()){
   const d=new Date(date+'T12:00:00');return (date.slice(0,4)!==today.slice(0,4)?d.getFullYear()+'年':'')+(d.getMonth()+1)+'月'+d.getDate()+'日';
 }
 
-let meetingDate='',meetingPlace='',meetingBy='',meetings=Cloud.state.meetings,identity=Cloud.user.id,anchorButton=null;
+let meetingDate='',meetingPlace='',meetingBy='',meetings=Cloud.state.meetings,identity=Cloud.user.id;
 function readMeetings(data){
   if(Array.isArray(data.meetings)){
     const dates=new Set();return data.meetings.filter(m=>m&&validDate(m.date)&&!dates.has(m.date)&&(dates.add(m.date),true)).map(m=>({date:m.date,by:['me','partner'].includes(m.by)?m.by:'',place:typeof m.place==='string'?m.place:''})).sort((a,b)=>a.date.localeCompare(b.date));
@@ -99,7 +99,6 @@ function render(){
   const signature=JSON.stringify([year,month,today,meetings.map(m=>[m.date,m.by,m.place||'']),activeRules,Cloud.state.moods,Cloud.state.people,Cloud.user.id]);
   if(signature===renderedCalendarSignature){renderMoodPicker();return;}
   renderedCalendarSignature=signature;
-  closeDatePopover();
   renderMoodPicker();
   const next=nearestMeeting(meetings);meetingDate=next?.date||'';meetingBy=next?.by||'';meetingPlace=next?.place||'';
   $('#today').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
@@ -115,7 +114,7 @@ function render(){
   const root=$('#calendar-days'),fragment=document.createDocumentFragment(),monthKey=year+'-'+month,monthChanged=monthKey!==gridMonth;
   const rulesKey=JSON.stringify(activeRules),meetingsByDate=new Map();
   for(const meeting of meetings)if(!meetingsByDate.has(meeting.date))meetingsByDate.set(meeting.date,meeting);
-  if(monthChanged)gridCells=new Map();
+  if(monthChanged){closeDatePopover();gridCells=new Map();}
   if(monthChanged||gridRules!==rulesKey)gridEvents=new Map();
   gridMonth=monthKey;gridRules=rulesKey;
   const offset=(new Date(year,month,1,12).getDay()+6)%7,total=new Date(year,month+1,0).getDate(),cells=Math.ceil((offset+total)/7)*7;
@@ -126,10 +125,11 @@ function render(){
     const key=JSON.stringify([date===today,!!entry,owner,ownerName(owner),moods.map(moodDescription),events]);
     const previous=gridCells.get(date);
     if(previous?.key===key)continue;
+    if(previous&&date===selectedDate)closeDatePopover();
     const cell=document.createElement('div'),number=document.createElement('button');
     cell.className='day'+(d.getMonth()!==month?' other':'')+(date===today?' today':'')+(entry?' meeting '+(owner?'by-'+owner:''):'');
     number.type='button';number.dataset.date=date;number.textContent=d.getDate();number.setAttribute('aria-label',displayDate(date)+(date===today?'，今天':'')+(entry?'，见面日'+(owner?'，'+ownerName(owner)+'敲定':''):''));number.setAttribute('aria-pressed',String(!!entry));if(date===today)number.setAttribute('aria-current','date');
-    number.setAttribute('aria-haspopup','dialog');number.setAttribute('aria-expanded','false');
+    number.setAttribute('aria-haspopup','dialog');number.setAttribute('aria-controls','date-popover');number.setAttribute('aria-expanded','false');
     number.onclick=()=>openDatePopover(number,date);
 
     if(entry){
@@ -171,14 +171,15 @@ $('#next-month').onclick=()=>changeMonth(1);
 $('#calendar-today').onclick=()=>changeMonth(0,true);
 window.addEventListener('cloud-state',e=>{meetings=e.detail.meetings;activeRules=e.detail.rules;identity=Cloud.user.id;renderMeetingSync(e.detail.meetingSync);if(!isMarking){showRuleFeedback();render();}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!isMarking)render();});
-setInterval(()=>{if(!isMarking&&!$('#date-popover').matches(':popover-open'))render();},60000);renderMeetingSync(Cloud.state.meetingSync);render();
+setInterval(()=>{if(!isMarking&&!window.SitePopovers.isOpen($('#date-popover')))render();},60000);renderMeetingSync(Cloud.state.meetingSync);render();
 
 
-function closeDatePopover(){const pop=$('#date-popover');if(pop.matches(':popover-open'))pop.hidePopover();if(anchorButton)anchorButton.setAttribute('aria-expanded','false');}
+function closeDatePopover(){window.SitePopovers.close($('#date-popover'));}
 function openDatePopover(button,date){
-  const pop=$('#date-popover');const wasOpen=pop.matches(':popover-open')&&selectedDate===date;closeDatePopover();if(wasOpen)return;
   if(isMarking)return;
-  selectedDate=date;anchorButton=button;$('#selected-date').textContent=displayDate(date);$('#save-error').textContent='';
+  const pop=$('#date-popover');
+  if(window.SitePopovers.isOpen(pop)&&selectedDate===date){window.SitePopovers.close(pop,true);return;}
+  selectedDate=date;$('#selected-date').textContent=displayDate(date);$('#save-error').textContent='';
   const entry=meetings.find(m=>m.date===date),existing=!!entry,owner=entry?.by||'';$('#set-date').hidden=existing;$('#clear-date').hidden=!existing;
   $('#popover-owner').textContent=existing?(owner?ownerName(owner)+'敲定':'见面日'):('由'+Cloud.user.name+'敲定');
   const moodList=$('#date-moods');moodList.replaceChildren();
@@ -188,15 +189,15 @@ function openDatePopover(button,date){
   }
   const eventList=$('#date-events');eventList.replaceChildren();for(const event of CalendarRules.occurrences(activeRules,date)){const item=document.createElement('p');item.textContent=({circle:'○',star:'☆',square:'□'}[event.shape||'circle'])+' '+event.title;eventList.append(item);}
   pop.dataset.owner=existing?owner:identity;
-  pop.showPopover();button.setAttribute('aria-expanded','true');
-  const r=button.getBoundingClientRect(),p=pop.getBoundingClientRect();
-  pop.style.left=Math.max(12,Math.min(r.left+r.width/2-p.width/2,innerWidth-p.width-12))+'px';
-  pop.style.top=(r.bottom+10+p.height<=innerHeight-12?r.bottom+10:Math.max(12,r.top-p.height-10))+'px';
+  const position=()=>{
+    const r=button.getBoundingClientRect(),p=pop.getBoundingClientRect();
+    pop.style.left=Math.max(12,Math.min(r.left+r.width/2-p.width/2,innerWidth-p.width-12))+'px';
+    pop.style.top=(r.bottom+10+p.height<=innerHeight-12?r.bottom+10:Math.max(12,r.top-p.height-10))+'px';
+  };
+  window.SitePopovers.open(pop,button,position,[...button.parentElement.querySelectorAll('.day-moods,.day-events')]);
   (existing?$('#clear-date'):$('#set-date')).focus({preventScroll:true});
 }
-$('#date-popover').addEventListener('toggle',e=>{if(e.newState==='closed'&&anchorButton)anchorButton.setAttribute('aria-expanded','false');});
-$('#date-popover').addEventListener('keydown',e=>{if(e.key==='Escape'){closeDatePopover();anchorButton?.focus({preventScroll:true});}});
-window.addEventListener('resize',closeDatePopover);document.addEventListener('scroll',closeDatePopover,{passive:true});
+document.addEventListener('scroll',closeDatePopover,{passive:true});
 async function saveMeeting(clear=false){
   if(!validDate(selectedDate)||isMarking)return;
   const activeDate=selectedDate;isMarking=true;closeDatePopover();
