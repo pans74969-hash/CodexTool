@@ -138,7 +138,7 @@ function render(){
       }
       strip.onclick=()=>openDatePopover(number,date);
       number.setAttribute('aria-label',number.getAttribute('aria-label')+'，'+moods.map(moodDescription).join('，'));
-      cell.classList.add('has-moods');cell.append(strip);
+      cell.append(strip);
     }
     if(events.length){cell.classList.add('has-events');number.setAttribute('aria-label',number.getAttribute('aria-label')+'，'+events.map(r=>r.title).join('，'));const labels=document.createElement('div');labels.className='day-events';labels.setAttribute('aria-hidden','true');for(const event of events.slice(0,2)){const label=document.createElement('span');label.textContent=({circle:'○',star:'☆',square:'□'}[event.shape||'circle'])+' '+event.title;labels.append(label);}if(events.length>2){const more=document.createElement('small');more.textContent='+'+(events.length-2);labels.append(more);}labels.onclick=()=>openDatePopover(number,date);cell.append(labels);}
     cell.prepend(number);fragment.append(cell);
@@ -231,6 +231,6 @@ function addRuleShapes(button,events,hasMeeting){
     const path=document.createElementNS(ns,'path');
     const shapes={circle:'M 31 5 C 18 0 4 9 4 22 C 3 34 13 41 24 40 C 37 40 43 28 39 16 C 37 7 31 3 24 4',star:'M 22 2 L 28 15 L 42 17 L 31 27 L 34 41 L 22 34 L 9 41 L 12 27 L 2 17 L 16 15 Z',square:'M 6 5 Q 21 3 38 5 L 39 38 Q 20 40 5 38 L 5 4'};
     path.setAttribute('d',shapes[event.shape||'circle']);svg.append(path);
-    const size=41;svg.style.width=size+'px';svg.style.height=size+'px';svg.style.color=['#bd9569','#9b8eb1','#7c9b8b'][index%3];button.append(svg);
+    svg.style.color=['#bd9569','#9b8eb1','#7c9b8b'][index%3];button.append(svg);
   });
 }
