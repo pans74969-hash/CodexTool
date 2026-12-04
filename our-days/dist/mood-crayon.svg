@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 128">
+  <defs>
+    <filter id="crayon" x="-9%" y="-9%" width="118%" height="118%" color-interpolation-filters="sRGB">
+      <feTurbulence baseFrequency=".16 .24" numOctaves="3" seed="18" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="3.8" xChannelSelector="R" yChannelSelector="G" result="edge"/>
+      <feColorMatrix in="grain" values="0 0 0 0 1  0 0 0 0 .97  0 0 0 0 .9  0 0 0 .16 0" result="wax"/>
+      <feComposite in="wax" in2="edge" operator="in"/>
+      <feComposite in2="edge" operator="over"/>
+    </filter>
+    <path id="square" d="M11 7Q18 6 26 7L43 6Q55 6 57 11L58 25 57 39Q58 54 53 57L43 57 31 58 18 57Q6 58 6 51L7 40 6 26 7 16Q7 9 11 7Z" filter="url(#crayon)"/>
+    <path id="round" d="M31 6C43 5 55 14 57 25C62 39 52 54 40 57C26 61 13 55 8 43C2 32 7 17 19 10Q24 7 31 6Z" filter="url(#crayon)"/>
+    <path id="heart" fill="#db5969" stroke="none" d="M1 7C-1 0 4-2 7 4C10-3 16 0 13 6Q11 11 7 15Q3 12 1 7Z"/>
+    <path id="shine" fill="#fff2ca" stroke="none" d="M0 5Q4.2 4 5 0Q6.4 4.2 10 5Q6 6 5 10Q3.9 6 0 5Z"/>
+    <path id="anger-mark" d="M3 5q5.5.7 5.7 5.2m5-7.1q-.7 5.7 4.9 5.8M2.9 13.9q5.7-.6 6 5.3m4.6-1.2q-.4-5.7 5.1-6.4"/>
+    <g id="tangle">
+      <path fill="#bac4dc" stroke="none" d="M3 6Q6 0 14 1q9 0 9 8 .5 4.8-4.7 8.3-.8 3-3.7 5.2l-2-4.4Q1 18 .9 11 0 8 3 6Z"/>
+      <path stroke="#46577f" stroke-width="2.15" d="M5.5 13.4C.6 9 6.5 1.7 12 4c6.4 2.7-.7 12.7-6.3 11.2-5.2-1.4.4-9.4 7-10.4 7.2-1.1 8.8 5 3.4 8.6-5.2 3.5-10.5.5-8.5-3.3 2-3.9 10.1-3.3 12 .6 1.5 3-1.1 5.3-5.2 5.7l.6 3.4"/>
+    </g>
+    <g id="smitten">
+      <path d="M16 28q4 .2 9 2.7l-8 3.7m31-8.4q-4 1-8 4l7 1.5m-17-12.6 1.4-3"/>
+      <path fill="#c94d58" stroke="none" d="M26 34q5-2.3 11-2-1.7 13.2-5.3 13.8-3.7.3-5.7-11.8Z"/>
+      <path fill="#ed8190" stroke="none" d="M29.3 42.1q2.3-2.7 5.3-2.3-1.2 5.4-2.8 5.5-1.2-.1-2.5-3.2Z"/>
+      <path stroke="#d96c79" stroke-width="2.3" d="m13 37 .9 2.6m4-3.9 1 2.5m3.1-3.6 1 2.2m19-3.7 1 2.3m3.8-3.9 1 2.7"/>
+      <use href="#heart" transform="translate(49 3) rotate(-12) scale(.85)"/>
+      <path d="m52.6 5.4 1 1.7" stroke="#ffb6ba" stroke-width="1.3"/>
+    </g>
+    <g id="smitten-round">
+      <path d="M16 29q4-1 9 2.4l-8 1.8m30-6q-3.2 2.9-8 3.8l7 2.1m-16-12.4q2 3.2 4.3 2.6m-9.8 15.9q3.4 7.5 8.8 5.2 4-1.3 6-6.1"/>
+      <path stroke="#d96c79" stroke-width="2.3" d="m13 36 .9 2.1m4-2.8 1.1 2.3m25-2.7 1 2m3-2.8 1 2.3"/>
+      <use href="#heart" transform="translate(3 8) rotate(-19) scale(.79)"/>
+      <path d="m4.8 9.3 1.2 1.5" stroke="#ffb6ba" stroke-width="1.3"/>
+    </g>
+    <g id="happy">
+      <path fill="#473f37" stroke="none" d="M19 26a2.2 3.3 0 1 1 4.4-.6 2.2 3.3 0 1 1-4.4.6m17.8-1.8a2.2 3.3 0 1 1 4.4-.1 2.2 3.3 0 1 1-4.4.1"/>
+      <path fill="#d66d51" stroke="none" d="M25 33q4-2.5 13-2.6-.8 13-5.6 13.2-3.8.3-7.4-10.6Z"/>
+      <path stroke="#e49365" stroke-width="2.4" d="m14 32 .7 2.6m4-3.3 .8 3m24-3.5 .6 3.1m3.5-4 .7 3.2M28 15q2.5-1 5 .2"/>
+      <path stroke="#855347" stroke-width="1.5" d="M17 19.6q2.2-1.4 4.6-1.1m15.3-1.2q2.3-.7 4.5.5"/>
+      <path fill="#ef9777" stroke="none" d="M29.8 40.4q2.3-2.4 5.7-2.5-1 4.5-3 4.9-1.2-.1-2.7-2.4Z"/>
+    </g>
+    <g id="excited">
+      <path d="M16 25q4.1 1.4 9 4.5l-7.7 3.1m29-8q-4.4 1.6-7.9 4.5l7.8 2.8"/>
+      <path fill="#d97649" stroke="none" d="M25 34q5.5-3.1 13.4-1.4 1.2 10.6-5.2 12.3-6.8.2-8.2-10.9Z"/>
+      <path stroke="#e5a34c" stroke-width="2.4" d="m14 35 .6 2.2m4-2.1 .8 2.4m24-3.2 .8 2.4m3.1-3.1 .6 2.3"/>
+      <path fill="#d78b3f" stroke="none" d="M52 1q1.7 6 6.6 8.7-5.7 1.7-8.1 7.8-1.2-6.1-6-8.1 5.8-2.7 7.5-8.4Z"/>
+      <use href="#shine" transform="translate(48.8 7.4) scale(.48)"/>
+      <path d="m14 16 1.6 2.6m-4.4 1.2 3 1" stroke="#db9a50" stroke-width="1.7"/>
+    </g>
+    <g id="calm">
+      <path stroke-width="3.5" d="m17.8 30 5.3-.4m17-.3 5.4 .4M28.5 39q3.2 2.6 6.3-.3"/>
+    </g>
+    <g id="okay">
+      <path d="M18 23q2.4-1.8 5.4-1.3m15.7-1.3q2.3-.5 4.6 .4M21 28.5l.1 2.1m20-3 .1 2.1m-15 9 10-.8"/>
+      <path d="M14.5 35.4h3.2m26.3-1 3.7-.3" stroke="#b4ba82" stroke-width="2.3"/>
+    </g>
+    <g id="shy">
+      <path d="M17 29q3.3-3.1 7.7-2m14.8-1q4.4-1.3 7.1 1.8m-19 8.3q3 3.7 7.7-.9"/>
+      <path stroke="#e6878b" stroke-width="2.6" d="m13 35 2.8 2.5m2.5-3.1 2.5 2.2m19.5-3.3 2.6 2.3m2.4-3.2 2.6 2.4"/>
+      <path stroke="#dc957e" stroke-width="2.1" d="M46 10q.4-3.5 2.2-6.1m2.6 9.1 4.2-3.3"/>
+      <path d="M17.8 23q2.2-1.4 4-.9m16.2-1.3q1.8-.9 3.8.1m-11.3 11.4.6-.7" stroke="#a46f63" stroke-width="1.6"/>
+    </g>
+    <g id="tired">
+      <path fill="#ab8c86" stroke="none" opacity=".55" d="M14 32q3-4 10-4 3.8 0 3.3 2.5-1.3 3.1-8.5 4.1-6 .7-4.8-2.6Zm21.8-3.3q4.1-3.4 9.2-2.7 4.1.4 2.6 2.8-1.8 2.4-7.1 2.9-4.9.5-4.7-3Z"/>
+      <path fill="#49433d" stroke="none" d="M15.2 30.6q2.8-3.8 10.5-4.9 2.3-.1 2 1.5-.8 2.7-7.7 4.5-4.7 1-4.8-1.1Zm21.1-3.1q2-2.8 8.3-3.5 3.2 0 3.4 1.5-.5 2.5-7.6 3.3-3.8.4-4.1-1.3Z"/>
+      <path fill="#d8d8d1" stroke="none" d="M35 37.6q6.5.2 11.1-4.2 3.6-3.4 4.1-8.4.7-4.3-.7-8.1-1.7-5.6 1.6-8 2.4-1.5 4.4.8 2.8 3.1 2.1 10.7-.5 7.5-7 14-5.7 5.5-15.2 4.8Z"/>
+      <path stroke="#eee7dd" stroke-width="1.65" opacity=".7" d="M43.7 35.6q8.7-4 10-13.4"/>
+      <path fill="#c27663" stroke="none" d="M28.6 40.1q2.1-4.8 6.2-4.6 2.6.2 2.4 1.8-.2 1.4-1.7 1.9 3.3.5 3 2.7-.3 2-2.7 1.8-1.8-.3-3-1.3-3.3 1.8-4.2-2.3Z"/>
+    </g>
+    <g id="low">
+      <path d="M16 27q4.7 4.7 9.1 2m13.9.3q4.4 3.6 9.8-2.2"/>
+      <path stroke-width="3.6" d="M15.8 35.3q4.9 2.2 10.1 1.5m11.2-.2q6.2.3 10.1-1.3"/>
+      <use href="#tangle" transform="translate(3 1)"/>
+      <path d="M25 43q3-1.3 6.8-.4 4.9 1 7.1-.2" stroke="#b66b60" stroke-width="3.2"/>
+      <path d="M29.8 47.9q2.1-2 4.2.1" stroke="#657493" stroke-width="1.7"/>
+    </g>
+    <g id="sad">
+      <path d="M17 28q3.9.4 7-2.6m15.2-.9q3.5 2.5 7.4 2.5m-29.1 6q3.1 2 6.1 1m16.4-.9q3.6.5 6.1-1.5m-18.7 10q3.3-3.5 8.3-.9"/>
+      <path fill="#6d9fbc" stroke="none" d="M18 36q-5.5 4.9-4.2 8.8 1 2.7 4.3 1.5 4-1.3-.1-10.3Zm28.2-.6q-3.5 5.6-1.7 7.5 2.6 2.5 4.8-.7 1.7-2.2-3.1-6.8Z"/>
+      <path d="m16.7 41.5-.8 1.7m30.6-3.7.6 1.3" stroke="#e0f1f8" stroke-width="1.5"/>
+    </g>
+    <g id="annoyed">
+      <path d="m16 29 9 3m23-4-9 4m-22 5 6 1m18 0 6-1m-22 9q7-6 14 0"/>
+      <use href="#anger-mark" transform="translate(3 2) rotate(-8 10 10)" stroke="#ffbd9f" stroke-width="5"/>
+      <use href="#anger-mark" transform="translate(3 2) rotate(-8 10 10)" stroke="#833f37" stroke-width="2.8"/>
+      <path d="m27 34-.8 2.5m4.1-2.4-.2 2.7m4-2.8 .5 2.4" stroke="#bc5248" stroke-width="1.7"/>
+    </g>
+    <g id="scared">
+      <path d="M13.8 24.5q3.8-1.3 5.9-5.8m14.8.1q2.8 4.2 7.2 5.2" stroke="#586478" stroke-width="2.9"/>
+      <path fill="#fffdf6" stroke-width="2.7" d="M12.5 33.6q-.2-6.6 6.5-7.6 6.4-.5 7.1 6.7.3 6.5-6.3 7.3-7 .2-7.3-6.4Zm18.4-.9q.4-6.8 7.1-6.4 6.2.5 6.5 7.2-.5 6.5-6.9 6.5-6.3-.5-6.7-7.3Z"/>
+      <path stroke-width="4.5" d="M18.6 31.5v.4m17.2-.2v.4"/>
+      <path fill="#68474e" stroke="none" d="M23.4 47.2q2.2-5.6 5.9-4.9 2.4 1.2 4.4.3 3.5-.8 5.3 4.1-1.9 4.1-5.7 2.4-2.7-.6-5.2.5-3.4 1.1-4.7-2.4Z"/>
+      <path stroke="#fff3e8" stroke-width="1.9" d="M26.3 46q2.7-1.7 5-.5 2 .8 4.8-.2"/>
+      <path fill="#e3f3fa" stroke="#648fae" stroke-width="1.75" d="M52.1 13.3q.9 4.1 3.4 8.6 1.7 4.6-2.5 5.2-4 .4-4.4-3-.2-2.9 3.5-10.8Z"/>
+      <path stroke="#6a94b1" stroke-width="1.8" d="m10.8 39.5-1.7 3m5.6-.8-1.7 2.8m30.1-2.6 1.2 2.8m2.3-4.9 1.7 2.7"/>
+    </g>
+    <g id="anxious">
+      <path d="m18 27 6-2m16 0 6 2m-26 7 3 .3m19-.6-3 .3m-12 9q3-4 6-1 3 2 6 0"/>
+      <path fill="#864e30" stroke="#ffc170" stroke-width="1.2" d="m51 2-8 10 5.8 1.5-1.4 7.7 10.3-10.9-6.1-1.7Z"/>
+      <path stroke="#864e30" stroke-width="1.9" d="m55.5 17.1 3.1 1.4m-5.1 1 .9 2.4"/>
+      <path d="m15 39 1 2m3-2 1 2m23-2 .8 1.8m3-2.6 1 1.7" stroke="#b77c45" stroke-width="1.6"/>
+    </g>
+  </defs>
+  <g stroke="#433f36" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g><use href="#square" fill="#f395a7" stroke="none"/><use href="#smitten"/></g>
+    <g transform="translate(64)"><use href="#square" fill="#f7b982" stroke="none"/><use href="#happy"/></g>
+    <g transform="translate(128)"><use href="#square" fill="#f3da72" stroke="none"/><use href="#excited"/></g>
+    <g transform="translate(192)"><use href="#square" fill="#afd193" stroke="none"/><use href="#calm"/></g>
+    <g transform="translate(256)"><use href="#square" fill="#d4d9ad" stroke="none"/><use href="#okay"/></g>
+    <g transform="translate(320)"><use href="#square" fill="#efbbad" stroke="none"/><use href="#shy"/></g>
+    <g transform="translate(384)"><use href="#square" fill="#c5b1a2" stroke="none"/><use href="#tired"/></g>
+    <g transform="translate(448)"><use href="#square" fill="#a2afca" stroke="none"/><use href="#low"/></g>
+    <g transform="translate(512)"><use href="#square" fill="#b4cbdf" stroke="none"/><use href="#sad"/></g>
+    <g transform="translate(576)"><use href="#square" fill="#ed8a77" stroke="none"/><use href="#annoyed"/></g>
+    <g transform="translate(640)"><use href="#square" fill="#9ccdeb" stroke="none"/><use href="#scared"/></g>
+    <g transform="translate(704)"><use href="#square" fill="#ff8824" stroke="none"/><use href="#anxious"/></g>
+    <g transform="translate(0 64)"><use href="#round" fill="#f395a7" stroke="none"/><use href="#smitten-round"/></g>
+    <g transform="translate(64 64)"><use href="#round" fill="#f7b982" stroke="none"/><use href="#happy"/></g>
+    <g transform="translate(128 64)"><use href="#round" fill="#f3da72" stroke="none"/><use href="#excited"/></g>
+    <g transform="translate(192 64)"><use href="#round" fill="#afd193" stroke="none"/><use href="#calm"/></g>
+    <g transform="translate(256 64)"><use href="#round" fill="#d4d9ad" stroke="none"/><use href="#okay"/></g>
+    <g transform="translate(320 64)"><use href="#round" fill="#efbbad" stroke="none"/><use href="#shy"/></g>
+    <g transform="translate(384 64)"><use href="#round" fill="#c5b1a2" stroke="none"/><use href="#tired"/></g>
+    <g transform="translate(448 64)"><use href="#round" fill="#a2afca" stroke="none"/><use href="#low"/></g>
+    <g transform="translate(512 64)"><use href="#round" fill="#b4cbdf" stroke="none"/><use href="#sad"/></g>
+    <g transform="translate(576 64)"><use href="#round" fill="#ed8a77" stroke="none"/><use href="#annoyed"/></g>
+    <g transform="translate(640 64)"><use href="#round" fill="#9ccdeb" stroke="none"/><use href="#scared"/></g>
+    <g transform="translate(704 64)"><use href="#round" fill="#ff8824" stroke="none"/><use href="#anxious"/></g>
+  </g>
+</svg>

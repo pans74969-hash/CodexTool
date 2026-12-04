@@ -28,6 +28,7 @@ const moodOptions=$('#mood-options'),clearMood=$('#clear-mood'),moodFeedback=$('
 let moodSaving=false;
 moodOptions.replaceChildren();
 for(const [id,label] of Object.entries(CalendarMoods)){
+  if(id==='scared')continue; // Keep existing records readable after removing this option.
   const button=document.createElement('button');
   button.type='button';button.className='mood-option';button.dataset.mood=id;
   button.append(moodIcon(id),label);button.onclick=()=>chooseMood(id);moodOptions.append(button);
@@ -46,6 +47,7 @@ function moodsOn(date){
 function moodDescription({owner,mood}){return ownerName(owner)+'：'+CalendarMoods[mood];}
 function renderMoodPicker(){
   const {moodToday,moods}=Cloud.state,current=moods?.[moodToday]?.[identity];
+  moodOptions.dataset.owner=identity;
   for(const button of moodOptions.querySelectorAll('button')){
     button.setAttribute('aria-pressed',String(button.dataset.mood===current));
     button.disabled=!moodToday||moodSaving;
