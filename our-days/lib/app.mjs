@@ -1,0 +1,255 @@
+import http from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
+import {promisify} from 'node:util';
+import {readFile,writeFile,mkdir,stat} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import '../dist/calendar-rules.js';
+import {createBackup} from './backup.mjs';
+
+const derive=promisify(scrypt),hash=s=>createHash('sha256').update(s).digest('hex');
+const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const fail=(status,message,extra={})=>Object.assign(Error(message),{status,extra});
+const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&s>='1900-01-01'&&!isNaN(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
+const json=(res,status,value,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));};
+async function bytes(req,limit){
+ if(Number(req.headers['content-length'])>limit)throw fail(413,'文件或数据过大');
+ const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>limit)throw fail(413,'文件或数据过大');chunks.push(chunk);}return Buffer.concat(chunks);
+}
+async function body(req,limit=5*1024*1024){try{return JSON.parse((await bytes(req,limit)).toString('utf8'));}catch(error){if(error.status)throw error;throw fail(400,'数据格式无效');}}
+function password(value){if(typeof value!=='string'||value.length<6||value.length>128)throw fail(400,'密码需要 6–128 个字符');return value;}
+async function passwordHash(value,salt=randomBytes(16).toString('hex')){const key=await derive(value,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024});return salt+':'+key.toString('hex');}
+async function verifyPassword(value,stored){const [salt,key]=stored.split(':');return timingSafeEqual(Buffer.from((await passwordHash(value,salt)).split(':')[1],'hex'),Buffer.from(key,'hex'));}
+const extensionTypes={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon'};
+function mediaType(data,declared){
+ if(data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return 'image/png';
+ if(data[0]===255&&data[1]===216&&data[2]===255)return 'image/jpeg';
+ if(/^GIF8[79]a/.test(data.subarray(0,6).toString()))return 'image/gif';
+ if(data.subarray(0,4).toString()==='RIFF'&&data.subarray(8,12).toString()==='WEBP')return 'image/webp';
+ if(data.subarray(0,4).toString()==='RIFF'&&data.subarray(8,12).toString()==='WAVE')return 'audio/wav';
+ if(data.subarray(0,4).toString()==='fLaC')return 'audio/flac';
+ if(data.subarray(0,4).toString()==='OggS')return 'audio/ogg';
+ if(data.subarray(0,3).toString()==='ID3'||(data[0]===255&&(data[1]&224)===224))return declared==='audio/aac'?'audio/aac':'audio/mpeg';
+ if(data.subarray(4,8).toString()==='ftyp')return 'audio/mp4';
+ if(data.subarray(0,4).equals(Buffer.from([26,69,223,163])))return 'audio/webm';
+ throw fail(415,'仅支持常用图片或音频文件');
+}
+
+export async function createApp(options={}){
+ const dataDir=path.resolve(options.dataDir||process.env.DATA_DIR||fileURLToPath(new URL('../data/',import.meta.url)));
+ const publicDir=path.resolve(options.publicDir||fileURLToPath(new URL('../dist/',import.meta.url)));
+ const publicOrigin=options.publicOrigin??process.env.APP_ORIGIN??'';
+ const setupToken=options.setupToken??process.env.SETUP_TOKEN??'';
+ const localSetupOnly=options.localSetupOnly??(process.env.LOCAL_SETUP_ONLY==='1');
+ const eventsEnabled=options.eventsEnabled??(process.env.DISABLE_EVENTS!=='1');
+ const leaseMs=options.leaseMs||45000,maxStorage=options.maxStorage||512*1024*1024;
+ if(publicOrigin&&(!/^https:\/\//.test(publicOrigin)||new URL(publicOrigin).origin!==publicOrigin))throw Error('APP_ORIGIN 必须是完整 HTTPS 来源，不含路径');
+ if(publicOrigin&&setupToken.length<32)throw Error('部署环境必须设置至少 32 字符的 SETUP_TOKEN');
+ await mkdir(path.join(dataDir,'assets'),{recursive:true,mode:0o700});
+ const db=new DatabaseSync(path.join(dataDir,'app.sqlite'),{timeout:5000});
+ db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+ CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,password_hash TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),csrf TEXT NOT NULL,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS meetings(date TEXT PRIMARY KEY,owner TEXT NOT NULL,place TEXT NOT NULL DEFAULT '',updated_by TEXT NOT NULL,updated_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS documents(id TEXT PRIMARY KEY,value TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0,updated_by TEXT,updated_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,mime TEXT NOT NULL,size INTEGER NOT NULL,name TEXT NOT NULL,created_by TEXT NOT NULL,created_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS leases(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,client_id TEXT NOT NULL,token TEXT NOT NULL,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS board_object_leases(element_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,client_id TEXT NOT NULL,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS board_mutations(id TEXT PRIMARY KEY,actor TEXT NOT NULL,client_id TEXT NOT NULL,payload_hash TEXT NOT NULL,created_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS board_history(id INTEGER PRIMARY KEY,value TEXT NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,created_at INTEGER NOT NULL);`);
+ const document=id=>{const row=db.prepare('SELECT * FROM documents WHERE id=?').get(id);return row?{...row,value:JSON.parse(row.value)}:null;};
+ function putDocument(id,value,actor='system'){db.prepare(`INSERT INTO documents(id,value,revision,updated_by,updated_at) VALUES(?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value,revision=revision+1,updated_by=excluded.updated_by,updated_at=excluded.updated_at`).run(id,JSON.stringify(value),actor,Date.now());}
+ if(!document('board'))putDocument('board',{elements:[],files:{}},'system');
+ if(!document('rules'))putDocument('rules',[],'system');
+ const configured=()=>!!db.prepare('SELECT 1 FROM users LIMIT 1').get();
+ const audit=(actor,action,target)=>db.prepare('INSERT INTO audit(actor,action,target,created_at) VALUES(?,?,?,?)').run(actor,action,target,Date.now());
+ const streams=new Map(),attempts=new Map();let hashing=0,backupPending=null;
+ function notify(kind){for(const [res,session]of streams){if(!db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(session,Date.now())){res.end();streams.delete(res);}else res.write('event: update\ndata: '+JSON.stringify({kind,time:Date.now()})+'\n\n');}}
+ function lease(){const row=db.prepare('SELECT l.*,u.id user_id,u.name FROM leases l JOIN sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.id=\'board\' AND l.expires>? AND s.expires>?').get(Date.now(),Date.now());return row;}
+ function publicLease(){const row=lease();return row?{owner:row.user_id,name:row.name,expiresAt:row.expires}:null;}
+ function state(){return {realtime:eventsEnabled,people:db.prepare('SELECT id,name FROM users ORDER BY id').all(),meetings:db.prepare('SELECT date,owner AS by,place FROM meetings ORDER BY date').all(),rules:document('rules').value,music:document('music')?.value||null,boardRevision:document('board').revision,canMigrate:canMigrate(),lease:publicLease()};}
+ function canMigrate(){return !document('migration')&&!db.prepare('SELECT 1 FROM meetings LIMIT 1').get()&&!document('board').value.elements.length&&!document('music');}
+ function objectLeases(){return db.prepare('SELECT l.element_id id,l.client_id clientId,u.id owner,u.name,l.expires expiresAt FROM board_object_leases l JOIN sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.expires>? AND s.expires>?').all(Date.now(),Date.now());}
+ function board(){const doc=document('board');return {revision:doc.revision,...doc.value,versions:Object.fromEntries(doc.value.elements.map(element=>[element.id,hash(JSON.stringify(element))])),objectLeases:objectLeases(),lease:publicLease()};}
+ function objectClient(value){if(typeof value!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(value))throw fail(400,'客户端标识无效');return value;}
+ function objectIds(value){if(!Array.isArray(value)||value.length>10000||value.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(value).size!==value.length)throw fail(400,'对象标识无效');return value;}
+ function objectConflicts(ids,auth,clientId){return objectLeases().filter(item=>ids.includes(item.id)&&item.clientId!==clientId||ids.includes(item.id)&&!db.prepare('SELECT 1 FROM board_object_leases WHERE element_id=? AND session_id=?').get(item.id,auth.id));}
+ function session(req){const raw=req.headers.cookie?.match(/(?:^|;\s*)our_days_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(!raw)return null;return db.prepare('SELECT s.*,u.name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires>?').get(hash(raw),Date.now())||null;}
+ function newSession(res,userId,secure){
+  const raw=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex'),expires=Date.now()+30*86400000;
+  db.prepare('INSERT INTO sessions(id,user_id,csrf,expires) VALUES(?,?,?,?)').run(hash(raw),userId,csrf,expires);
+  res.setHeader('Set-Cookie',`our_days_session=${raw}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure?'; Secure':''}`);
+  return {user:{id:userId,name:db.prepare('SELECT name FROM users WHERE id=?').get(userId).name},csrf};
+ }
+ function origin(req){
+  const host=req.headers.host||'';
+  if(publicOrigin&&host===new URL(publicOrigin).host)return publicOrigin;
+  const loopback=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+  const forwarded=req.headers['cf-connecting-ip']||req.headers['cf-ray']||req.headers['x-forwarded-for']||req.headers['x-forwarded-host'];
+  if(loopback&&!req.fromPublicTunnel&&!forwarded&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host))return 'http://'+host;
+  throw fail(403,'访问来源不匹配');
+ }
+ function authorizeWrite(req,auth,expected){
+  if(req.headers.origin!==expected||req.headers['sec-fetch-site']==='cross-site')throw fail(403,'请求来源无效');
+  if(auth&&req.headers['x-csrf-token']!==auth.csrf)throw fail(403,'登录校验失败，请刷新');
+ }
+ async function guardedHash(fn){if(hashing>=2)throw fail(429,'请稍后再试');hashing++;try{return await fn();}finally{hashing--;}}
+ function checkLease(req,auth){const held=lease();if(!held||held.session_id!==auth.id||held.token!==req.headers['x-edit-lease'])throw fail(409,'编辑权已失效，草稿已保留',{lease:publicLease()});return held;}
+ function validateScene(value){
+  if(!value||!Array.isArray(value.elements)||value.elements.length>10000||!value.files||typeof value.files!=='object'||Array.isArray(value.files))throw fail(400,'画布数据无效');
+  const types=new Set(['text','rectangle','diamond','ellipse','arrow','line','freedraw','image','frame','embeddable','iframe','magicframe']);
+  for(const element of value.elements)if(!element||typeof element.id!=='string'||element.id.length>128||!types.has(element.type)||!Number.isFinite(element.x)||!Number.isFinite(element.y))throw fail(400,'画布元素无效');
+  const files={};for(const [id,file]of Object.entries(value.files)){
+   if(!/^[a-zA-Z0-9_-]{1,128}$/.test(id)||['__proto__','constructor','prototype'].includes(id)||!file||!/^[a-f0-9]{64}$/.test(file.assetId)||!db.prepare('SELECT 1 FROM assets WHERE id=? AND mime LIKE \'image/%\'').get(file.assetId))throw fail(400,'画布附件缺失');
+   files[id]={assetId:file.assetId,created:Number(file.created)||Date.now(),mimeType:db.prepare('SELECT mime FROM assets WHERE id=?').get(file.assetId).mime};
+  }
+  for(const element of value.elements)if(element.type==='image'&&!element.isDeleted&&!files[element.fileId])throw fail(400,'图片尚未上传');
+  return {elements:value.elements,files};
+ }
+ function compileRules(scene,previous=document('rules').value){const text=scene.elements.filter(e=>!e.isDeleted&&e.type==='text'&&e.customData?.role!=='heading').map(e=>e.originalText??e.text??'').join('\n');return globalThis.CalendarRules.compile(text,previous,day());}
+ async function automaticBackup(){if(!configured()||backupPending)return;const last=document('last-backup')?.value;if(last===day())return;backupPending=createBackup(db,dataDir).then(()=>putDocument('last-backup',day())).catch(error=>console.error('Backup failed:',error.message)).finally(()=>{backupPending=null;});await backupPending;}
+
+ const server=http.createServer(async(req,res)=>{
+  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','SAMEORIGIN');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
+  try{
+   if(req.url==='/api/health'&&req.method==='GET'){json(res,200,{ok:true});return;}
+   const expected=origin(req),url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=session(req);
+   if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
+   if(route==='/api/session'&&method==='GET'){json(res,200,{configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null});return;}
+   if(['POST','PUT','PATCH','DELETE'].includes(method))authorizeWrite(req,route==='/api/login'||route==='/api/setup'?null:auth,expected);
+   if(route==='/api/setup'&&method==='POST'){
+    if(configured())throw fail(409,'账号已创建，请登录');
+    if(localSetupOnly&&expected===publicOrigin)throw fail(403,'请在运行网站的电脑本机创建账号');
+    if(expected===publicOrigin&&(!setupToken||typeof req.headers['x-setup-token']!=='string'||!timingSafeEqual(Buffer.from(hash(req.headers['x-setup-token'])),Buffer.from(hash(setupToken)))))throw fail(403,'初始化口令无效');
+    const input=await body(req,8192);const users=['me','partner'].map(id=>{const user=input[id];if(!user||typeof user.name!=='string'||!user.name.trim()||user.name.length>30)throw fail(400,'请填写两人的名字');return {id,name:user.name.trim(),password:password(user.password)};});
+    if(users[0].name===users[1].name)throw fail(400,'两人的姓名需要不同，用于登录');
+    const hashes=await guardedHash(()=>Promise.all(users.map(user=>passwordHash(user.password))));
+    db.exec('BEGIN IMMEDIATE');try{if(configured())throw fail(409,'账号已创建');users.forEach((user,i)=>db.prepare('INSERT INTO users(id,name,password_hash) VALUES(?,?,?)').run(user.id,user.name,hashes[i]));audit('me','setup','workspace');db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
+    json(res,201,newSession(res,'me',expected.startsWith('https:')));return;
+   }
+   if(route==='/api/login'&&method==='POST'){
+    const input=await body(req,4096),name=typeof input.name==='string'?input.name.trim():'';
+    const user=name&&name.length<=30?db.prepare('SELECT * FROM users WHERE name=?').get(name):undefined;
+    const key=req.socket.remoteAddress+'|'+(user?.id||'unknown'),now=Date.now();
+    let rate=attempts.get(key);if(!rate||rate.until<now){rate={count:0,until:now+15*60000};attempts.set(key,rate);}if(++rate.count>10)throw fail(429,'尝试过多，请稍后再试');
+    if(typeof input.password!=='string'||input.password.length>128)throw fail(401,'姓名或密码不正确');
+    const matched=await guardedHash(()=>verifyPassword(input.password,user?.password_hash||'00000000000000000000000000000000:'+ '00'.repeat(64)));
+    if(!user||!matched)throw fail(401,'姓名或密码不正确');attempts.delete(key);json(res,200,newSession(res,user.id,expected.startsWith('https:')));return;
+   }
+   if(route.startsWith('/api/')&&!auth)throw fail(401,'请先登录');
+   if(route==='/api/logout'&&method==='POST'){db.prepare('DELETE FROM leases WHERE session_id=?').run(auth.id);db.prepare('DELETE FROM sessions WHERE id=?').run(auth.id);res.setHeader('Set-Cookie','our_days_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(expected.startsWith('https:')?'; Secure':''));notify('lease');json(res,200,{ok:true});return;}
+   if(route==='/api/password'&&method==='POST'){
+    const input=await body(req,4096),current=db.prepare('SELECT password_hash FROM users WHERE id=?').get(auth.user_id);
+    password(input.next);if(typeof input.current!=='string'||input.current.length>128)throw fail(400,'原密码不正确');
+    const next=await guardedHash(async()=>{if(!await verifyPassword(input.current,current.password_hash))throw fail(400,'原密码不正确');return passwordHash(input.next);});
+    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(next,auth.user_id);db.prepare('DELETE FROM leases WHERE session_id IN(SELECT id FROM sessions WHERE user_id=?)').run(auth.user_id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(auth.user_id);audit(auth.user_id,'password','account');notify('lease');json(res,200,newSession(res,auth.user_id,expected.startsWith('https:')));return;
+   }
+   if(route==='/api/state'&&method==='GET'){json(res,200,{...state(),viewer:{id:auth.user_id,name:auth.name},csrf:auth.csrf});return;}
+   if(route==='/api/events'&&method==='GET'){
+    if(!eventsEnabled){res.writeHead(204);res.end();return;}
+    if([...streams.values()].filter(id=>id===auth.id).length>=4)throw fail(429,'打开的页面过多');
+    res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');streams.set(res,auth.id);req.on('close',()=>streams.delete(res));return;
+   }
+   const meeting=route.match(/^\/api\/meetings\/(\d{4}-\d{2}-\d{2})$/);
+   if(meeting&&['PUT','DELETE'].includes(method)){
+    const date=meeting[1];if(!validDate(date))throw fail(400,'日期无效');
+    if(method==='PUT')db.prepare('INSERT INTO meetings(date,owner,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(date) DO NOTHING').run(date,auth.user_id,auth.user_id,Date.now());else db.prepare('DELETE FROM meetings WHERE date=?').run(date);
+    audit(auth.user_id,method==='PUT'?'meeting:set':'meeting:remove',date);notify('meetings');json(res,200,state());return;
+   }
+   if(route==='/api/board'&&method==='GET'){json(res,200,board());return;}
+   if(route==='/api/board/objects'&&method==='GET'){json(res,200,{revision:document('board').revision,objectLeases:objectLeases()});return;}
+   if(route==='/api/board/objects'&&['POST','DELETE'].includes(method)){
+    const input=await body(req,256*1024),clientId=objectClient(input.clientId);
+    if(method==='DELETE'){db.prepare('DELETE FROM board_object_leases WHERE session_id=? AND client_id=?').run(auth.id,clientId);notify('objects');json(res,200,{objectLeases:objectLeases()});return;}
+    const ids=objectIds(input.ids),legacy=lease();if(legacy)throw fail(409,legacy.name+'正在使用旧版白板，请刷新旧页面',{board:board()});
+    const conflicts=objectConflicts(ids,auth,clientId);if(conflicts.length)throw fail(409,conflicts[0].name+'正在编辑这个对象',{conflicts,board:board()});
+    db.exec('BEGIN IMMEDIATE');try{db.prepare('DELETE FROM board_object_leases WHERE session_id=? AND client_id=?').run(auth.id,clientId);for(const id of ids)db.prepare('INSERT OR REPLACE INTO board_object_leases(element_id,session_id,client_id,expires) VALUES(?,?,?,?)').run(id,auth.id,clientId,Date.now()+leaseMs);db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
+    notify('objects');json(res,200,{objectLeases:objectLeases()});return;
+   }
+   if(route==='/api/board'&&method==='PATCH'){
+    const input=await body(req),clientId=objectClient(input.clientId),mutationId=objectClient(input.mutationId),payloadHash=hash(JSON.stringify(input));
+    const repeated=db.prepare('SELECT * FROM board_mutations WHERE id=?').get(mutationId);
+    if(repeated){if(repeated.actor!==auth.user_id||repeated.client_id!==clientId||repeated.payload_hash!==payloadHash)throw fail(409,'同步标识已被使用');json(res,200,board());return;}
+    const legacy=lease();if(legacy)throw fail(409,legacy.name+'正在使用旧版白板，请刷新旧页面',{board:board()});
+    if(!Array.isArray(input.changes)||!input.changes.length)throw fail(400,'没有可同步的对象');
+    const ids=objectIds(input.changes.map(element=>element?.id)),retain=objectIds(input.retainIds||[]),current=document('board'),elements=new Map(current.value.elements.map(element=>[element.id,element]));
+    const conflicts=objectConflicts([...new Set([...ids,...retain])],auth,clientId);if(conflicts.length)throw fail(409,conflicts[0].name+'正在编辑这个对象',{conflicts,board:board()});
+    const stale=ids.filter(id=>!Object.hasOwn(input.baseVersions||{},id)||(input.baseVersions[id]??null)!==(elements.has(id)?hash(JSON.stringify(elements.get(id))):null));
+    if(stale.length)throw fail(409,'这个对象已有更新，本机草稿已保留',{conflicts:stale.map(id=>({id})),board:board()});
+    for(const element of input.changes)elements.set(element.id,element);
+    const merged=[...elements.values()];merged.sort((a,b)=>typeof a.index==='string'&&typeof b.index==='string'?(a.index<b.index?-1:a.index>b.index?1:0):0);
+    const value=validateScene({elements:merged,files:{...current.value.files,...input.files}}),rules=compileRules(value);
+    db.exec('BEGIN IMMEDIATE');try{
+     db.prepare('INSERT INTO board_history(value,revision,created_at) VALUES(?,?,?)').run(JSON.stringify(current.value),current.revision,Date.now());putDocument('board',value,auth.user_id);putDocument('rules',rules,auth.user_id);
+     db.prepare('DELETE FROM board_object_leases WHERE session_id=? AND client_id=?').run(auth.id,clientId);for(const id of retain)db.prepare('INSERT OR REPLACE INTO board_object_leases(element_id,session_id,client_id,expires) VALUES(?,?,?,?)').run(id,auth.id,clientId,Date.now()+leaseMs);
+     db.prepare('INSERT INTO board_mutations(id,actor,client_id,payload_hash,created_at) VALUES(?,?,?,?,?)').run(mutationId,auth.user_id,clientId,payloadHash,Date.now());
+     db.prepare('DELETE FROM board_history WHERE id NOT IN(SELECT id FROM board_history ORDER BY id DESC LIMIT 50)').run();db.prepare('DELETE FROM board_mutations WHERE id NOT IN(SELECT id FROM board_mutations ORDER BY created_at DESC LIMIT 1000)').run();audit(auth.user_id,'board:objects',ids.join(',').slice(0,500));db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}notify('board');json(res,200,board());return;
+   }
+   if(route==='/api/board/lease'&&method==='POST'){
+    if(objectLeases().length)throw fail(409,'已有对象正在编辑，请刷新使用新版白板');
+    const input=await body(req,1024);if(typeof input.clientId!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(input.clientId))throw fail(400,'客户端标识无效');const held=lease();
+    if(held&&(held.session_id!==auth.id||held.client_id!==input.clientId))throw fail(409,held.name+'正在编辑白板',{lease:publicLease()});
+    const token=held?.token||randomBytes(32).toString('hex');db.prepare('INSERT OR REPLACE INTO leases(id,session_id,client_id,token,expires) VALUES(\'board\',?,?,?,?)').run(auth.id,input.clientId,token,Date.now()+leaseMs);notify('lease');json(res,200,{token,expiresAt:Date.now()+leaseMs,board:board()});return;
+   }
+   if(route==='/api/board/lease'&&method==='DELETE'){checkLease(req,auth);db.prepare('DELETE FROM leases WHERE id=\'board\'').run();notify('lease');json(res,200,{ok:true});return;}
+   if(route==='/api/board'&&method==='PUT'){
+    if(objectLeases().length)throw fail(409,'已有对象正在编辑，请刷新使用新版白板');
+    checkLease(req,auth);const input=await body(req);checkLease(req,auth);const current=document('board');if(input.revision!==current.revision)throw fail(409,'白板已有新版本，请先导出草稿再重新加载',{revision:current.revision});
+    const value=validateScene(input),rules=compileRules(value);
+    db.exec('BEGIN IMMEDIATE');try{db.prepare('INSERT INTO board_history(value,revision,created_at) VALUES(?,?,?)').run(JSON.stringify(current.value),current.revision,Date.now());putDocument('board',value,auth.user_id);putDocument('rules',rules,auth.user_id);db.prepare('DELETE FROM board_history WHERE id NOT IN(SELECT id FROM board_history ORDER BY id DESC LIMIT 50)').run();audit(auth.user_id,'board:save',String(current.revision+1));db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
+    notify('board');json(res,200,{revision:current.revision+1,rules});return;
+   }
+   if(route==='/api/assets'&&method==='POST'){
+    const buffer=await bytes(req,50*1024*1024),mime=mediaType(buffer,req.headers['content-type']),id=hash(buffer);
+    if(mime.startsWith('image/')&&buffer.length>15*1024*1024)throw fail(413,'单张图片最大 15MB');
+    if(!db.prepare('SELECT 1 FROM assets WHERE id=?').get(id)){
+     const used=Number(db.prepare('SELECT COALESCE(SUM(size),0) size FROM assets').get().size);if(used+buffer.length>maxStorage)throw fail(413,'共享空间容量已满');
+     await writeFile(path.join(dataDir,'assets',id),buffer,{flag:'wx',mode:0o600}).catch(error=>{if(error.code!=='EEXIST')throw error;});
+     let name='附件';try{name=decodeURIComponent(req.headers['x-file-name']||name).slice(0,200);}catch{}
+     if(Number(db.prepare('SELECT COALESCE(SUM(size),0) size FROM assets').get().size)+buffer.length>maxStorage&&!db.prepare('SELECT 1 FROM assets WHERE id=?').get(id))throw fail(413,'共享空间容量已满');
+     db.prepare('INSERT OR IGNORE INTO assets(id,mime,size,name,created_by,created_at) VALUES(?,?,?,?,?,?)').run(id,mime,buffer.length,name,auth.user_id,Date.now());
+    }
+    json(res,201,{assetId:id,mimeType:mime});return;
+   }
+   const assetRoute=route.match(/^\/api\/assets\/([a-f0-9]{64})$/);
+   if(assetRoute&&['GET','HEAD'].includes(method)){
+    const asset=db.prepare('SELECT * FROM assets WHERE id=?').get(assetRoute[1]);if(!asset)throw fail(404,'附件不存在');
+    const file=path.join(dataDir,'assets',asset.id);const info=await stat(file);if(info.size!==asset.size)throw fail(500,'附件校验失败');
+    let start=0,end=asset.size-1,status=200;const range=req.headers.range;
+    if(range){const match=range.match(/^bytes=(\d*)-(\d*)$/);if(!match||(!match[1]&&!match[2]))throw fail(416,'范围无效');if(!match[1])start=Math.max(0,asset.size-Number(match[2]));else{start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]));}if(start>end||start>=asset.size)throw fail(416,'范围无效');status=206;}
+    const headers={'Content-Type':asset.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline'};if(status===206)headers['Content-Range']=`bytes ${start}-${end}/${asset.size}`;res.writeHead(status,headers);if(method==='HEAD')res.end();else createReadStream(file,{start,end}).on('error',()=>res.destroy()).pipe(res);return;
+   }
+   if(route==='/api/music'&&method==='PUT'){
+    const input=await body(req,4096),asset=db.prepare('SELECT * FROM assets WHERE id=?').get(typeof input.assetId==='string'?input.assetId:'');if(!asset?.mime.startsWith('audio/'))throw fail(400,'音乐附件无效');
+    putDocument('music',{assetId:asset.id,name:typeof input.name==='string'?input.name.slice(0,200):asset.name},auth.user_id);audit(auth.user_id,'music:set',asset.id);notify('music');json(res,200,document('music').value);return;
+   }
+   if(route==='/api/migrate'&&method==='POST'){
+    if(!canMigrate())throw fail(409,'共享空间已有内容，迁移已停止，原数据保留');
+    const input=await body(req,16*1024*1024),value=validateScene(input.board);if(!Array.isArray(input.meetings)||input.meetings.some(m=>!validDate(m.date)||!['me','partner'].includes(m.by)))throw fail(400,'迁移日期无效');
+    if(input.music&&(typeof input.music.assetId!=='string'||!db.prepare('SELECT 1 FROM assets WHERE id=? AND mime LIKE \'audio/%\'').get(input.music.assetId)))throw fail(400,'音乐附件缺失');
+    const rules=compileRules(value,Array.isArray(input.rules)?input.rules.filter(r=>r&&validDate(r.startDate)):[]);
+    db.exec('BEGIN IMMEDIATE');try{
+     if(!canMigrate())throw fail(409,'共享空间已有内容');
+     for(const m of input.meetings)db.prepare('INSERT OR IGNORE INTO meetings(date,owner,place,updated_by,updated_at) VALUES(?,?,?,?,?)').run(m.date,m.by,String(m.place||'').slice(0,200),auth.user_id,Date.now());
+     putDocument('board',value,auth.user_id);putDocument('rules',rules,auth.user_id);if(input.music)putDocument('music',{assetId:input.music.assetId,name:String(input.music.name||'音乐').slice(0,200)},auth.user_id);
+     putDocument('legacy',input.legacy||{},auth.user_id);putDocument('migration',{at:Date.now(),by:auth.user_id},auth.user_id);audit(auth.user_id,'migration','workspace');db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}notify('board');notify('meetings');notify('music');json(res,200,state());return;
+   }
+   if(route==='/api/export'&&method==='GET'){json(res,200,{format:'our-days-cloud-backup',version:1,state:state(),board:board(),legacy:document('legacy')?.value||{}});return;}
+   if(route==='/api/backup'&&method==='POST'){if(backupPending)throw fail(409,'备份正在进行');backupPending=createBackup(db,dataDir);try{await backupPending;putDocument('last-backup',day());json(res,200,{ok:true,at:Date.now()});}finally{backupPending=null;}return;}
+   if(route.startsWith('/api/'))throw fail(404,'接口不存在');
+   if(!['GET','HEAD'].includes(method))throw fail(405,'不支持此操作');
+   const file=path.resolve(publicDir,'.'+decodeURIComponent(route==='/'?'/index.html':route)),relative=path.relative(publicDir,file);
+   if(relative.startsWith('..')||path.isAbsolute(relative))throw fail(403,'路径无效');
+   const content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});res.writeHead(200,{'Content-Type':extensionTypes[path.extname(file)]||'application/octet-stream'});res.end(method==='HEAD'?undefined:content);
+  }catch(error){if(res.headersSent){res.destroy();return;}json(res,error.status||500,{error:error.status?error.message:'服务器暂时无法完成操作',...error.extra});if(!error.status)console.error('Request failed:',error.message);}
+ });
+ server.requestTimeout=60000;server.headersTimeout=15000;
+ const pulse=setInterval(()=>{notify('ping');for(const [key,rate]of attempts)if(rate.until<Date.now())attempts.delete(key);db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());db.prepare('DELETE FROM board_object_leases WHERE expires<? OR session_id NOT IN(SELECT id FROM sessions)').run(Date.now());automaticBackup();},30000);pulse.unref();
+ return {server,db,dataDir,automaticBackup,async close(){clearInterval(pulse);for(const res of streams.keys())res.end();streams.clear();await new Promise(resolve=>server.close(resolve));if(backupPending)await backupPending.catch(()=>{});db.close();}};
+}

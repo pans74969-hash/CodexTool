@@ -1,0 +1,166 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {request as httpRequest} from 'node:http';
+import {createApp} from '../lib/app.mjs';
+import {createBackup,restoreBackup} from '../lib/backup.mjs';
+
+test('each person logs in by name and actions use that account even with the same password',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-name-login-'));
+ const app=await createApp({dataDir});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const send=(route,body,headers={},method='POST')=>fetch(origin+route,{method,headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+ const people={me:{name:'甲',password:'abc123'},partner:{name:'乙',password:'abc123'}};
+ assert.equal((await send('/api/setup',{...people,partner:{...people.partner,name:' 甲 '}})).status,400);
+ assert.equal((await send('/api/setup',people)).status,201);
+ assert.equal((await send('/api/login',{id:'me',password:'abc123'})).status,401);
+ assert.equal((await send('/api/login',{name:'不存在',password:'abc123'})).status,401);
+ const wrong=await send('/api/login',{name:'乙',password:'wrong'});assert.equal(wrong.status,401);assert.equal((await wrong.json()).error,'姓名或密码不正确');
+ const mine=await send('/api/login',{name:'甲',password:'abc123'});assert.equal(mine.status,200);assert.equal((await mine.json()).user.id,'me');
+ const hers=await send('/api/login',{name:' 乙 ',id:'me',password:'abc123'});assert.equal(hers.status,200);
+ const session=await hers.json();assert.deepEqual(session.user,{id:'partner',name:'乙'});
+ const headers={Cookie:hers.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':session.csrf};
+ const meeting=await send('/api/meetings/2026-12-12',{by:'me'},headers,'PUT');assert.equal(meeting.status,200);assert.equal((await meeting.json()).meetings[0].by,'partner');
+});
+
+test('six-character passwords work for setup, login and password changes; five are rejected',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-password-length-'));
+ const app=await createApp({dataDir});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const send=(route,body,headers={})=>fetch(origin+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+ const people={me:{name:'甲',password:'abc123'},partner:{name:'乙',password:'def456'}};
+ assert.equal((await send('/api/setup',{...people,me:{...people.me,password:'abc12'}})).status,400);
+ assert.equal((await send('/api/setup',{...people,partner:{...people.partner,password:'def45'}})).status,400);
+ assert.equal((await send('/api/setup',people)).status,201);
+ const login=await send('/api/login',{name:'甲',password:'abc123'});assert.equal(login.status,200);
+ const session=await login.json(),headers={Cookie:login.headers.get('set-cookie').split(';')[0],'X-CSRF-Token':session.csrf};
+ assert.equal((await send('/api/password',{current:'abc123',next:'new78'},headers)).status,400);
+ assert.equal((await send('/api/password',{current:'abc123',next:'new789'},headers)).status,200);
+ assert.equal((await send('/api/login',{name:'甲',password:'new789'})).status,200);
+});
+
+test('two-person server: auth, shared data, leases, migration and verified restore',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-test-'));
+ const app=await createApp({dataDir,leaseMs:250});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const actors={};
+ async function call(route,{actor,method='GET',body,headers={},raw=false,...extra}={}){
+  const session=actors[actor],h={Origin:origin,...(session?{Cookie:session.cookie,'X-CSRF-Token':session.csrf}:{}),...headers};
+  if(body&&!Buffer.isBuffer(body)){h['Content-Type']='application/json';body=JSON.stringify(body);}
+  const response=await fetch(origin+route,{method,headers:h,body,...extra});
+  const data=raw?await response.arrayBuffer():await response.json();
+  return {status:response.status,data,response};
+ }
+ const capture=(id,result)=>{actors[id]={cookie:result.response.headers.get('set-cookie').split(';')[0],csrf:result.data.csrf};};
+ const scene=()=>({elements:[{id:'note-one',type:'text',x:10,y:20,width:160,height:25,text:'每周三谈心',originalText:'每周三谈心'}],files:{}});
+ await t.test('private APIs require authentication and reject cross-origin writes',async()=>{
+  assert.equal((await call('/api/state')).status,401);
+  assert.equal((await call('/api/setup',{method:'POST',body:{},headers:{Origin:'https://bad.example'}})).status,403);
+  assert.equal((await call('/api/setup',{method:'POST',body:{me:{name:'我',password:'short'},partner:{name:'她',password:'short'}}})).status,400);
+ });
+ await t.test('one-time setup, password hashing, cookies and identity',async()=>{
+  const first=await call('/api/setup',{method:'POST',body:{me:{name:'甲',password:'test-pass-me-123'},partner:{name:'乙',password:'test-pass-partner-123'}}});assert.equal(first.status,201);capture('me',first);
+  assert.match(first.response.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);
+  assert.equal((await call('/api/setup',{method:'POST',body:{}})).status,409);
+  assert.equal((await call('/api/login',{method:'POST',body:{name:'乙',password:'wrong'}})).status,401);
+  const second=await call('/api/login',{method:'POST',body:{name:'乙',password:'test-pass-partner-123'}});assert.equal(second.status,200);capture('partner',second);
+  assert.equal(second.data.user.name,'乙');
+  const hash=app.db.prepare('SELECT password_hash FROM users WHERE id=\'me\'').get().password_hash;assert(!hash.includes('test-pass'));assert.match(hash,/^[a-f0-9]{32}:[a-f0-9]{128}$/);
+  assert.equal((await call('/api/meetings/2026-12-25',{actor:'me',method:'PUT',headers:{'X-CSRF-Token':'bad'}})).status,403);
+ });
+ await t.test('one-time migration preserves dates, scene, rules and original records',async()=>{
+  const data={board:scene(),meetings:[{date:'2026-12-12',by:'me',place:''}],rules:[{source:'每周三谈心',startDate:'2026-12-01'}],legacy:{notes:['kept']}};
+  const first=await call('/api/migrate',{actor:'me',method:'POST',body:data});assert.equal(first.status,200);assert.equal(first.data.rules[0].startDate,'2026-12-01');
+  assert.equal((await call('/api/migrate',{actor:'partner',method:'POST',body:data})).status,409);
+  const exp=await call('/api/export',{actor:'partner'});assert.deepEqual(exp.data.legacy,{notes:['kept']});assert.equal(exp.data.board.elements[0].text,'每周三谈心');
+ });
+ await t.test('per-date mutations share data and cannot spoof authors',async()=>{
+  const next=await call('/api/meetings/2026-12-25',{actor:'partner',method:'PUT',body:{by:'me'}});assert.equal(next.status,200);assert.equal(next.data.meetings.find(m=>m.date==='2026-12-25').by,'partner');
+  assert.equal((await call('/api/meetings/2026-02-30',{actor:'me',method:'PUT'})).status,400);
+  const again=await call('/api/meetings/2026-12-25',{actor:'me',method:'PUT'});assert.equal(again.data.meetings.find(m=>m.date==='2026-12-25').by,'partner');
+  await call('/api/meetings/2026-12-12',{actor:'partner',method:'DELETE'});assert.equal((await call('/api/state',{actor:'me'})).data.meetings.length,1);
+ });
+ await t.test('leases exclude other users and same-user tabs; revision checks prevent overwrite',async()=>{
+  const first=await call('/api/board/lease',{actor:'me',method:'POST',body:{clientId:'tab-first-1234567890'}});assert.equal(first.status,200);
+  assert.equal((await call('/api/board/lease',{actor:'partner',method:'POST',body:{clientId:'tab-partner-123456'}})).status,409);
+  assert.equal((await call('/api/board/lease',{actor:'me',method:'POST',body:{clientId:'tab-other-123456789'}})).status,409);
+  const save=await call('/api/board',{actor:'me',method:'PUT',headers:{'X-Edit-Lease':first.data.token},body:{...scene(),revision:first.data.board.revision}});assert.equal(save.status,200);
+  assert.equal((await call('/api/board',{actor:'me',method:'PUT',headers:{'X-Edit-Lease':first.data.token},body:{...scene(),revision:first.data.board.revision}})).status,409);
+  assert.equal((await call('/api/board',{actor:'partner',method:'PUT',headers:{'X-Edit-Lease':first.data.token},body:{...scene(),revision:save.data.revision}})).status,409);
+  await new Promise(resolve=>setTimeout(resolve,280));
+  assert.equal((await call('/api/board/lease',{actor:'partner',method:'POST',body:{clientId:'tab-partner-123456'}})).status,200);
+ });
+ let asset;
+ await t.test('private media validates formats, deduplicates and supports byte ranges',async()=>{
+  assert.equal((await call('/api/assets',{actor:'me',method:'POST',body:Buffer.from('<script>bad</script>'),headers:{'Content-Type':'audio/mpeg'}})).status,415);
+  const wav=Buffer.alloc(64);wav.write('RIFF');wav.write('WAVE',8);
+  const uploaded=await call('/api/assets',{actor:'me',method:'POST',body:wav,headers:{'Content-Type':'audio/wav'}});assert.equal(uploaded.status,201);asset=uploaded.data.assetId;
+  assert.equal((await call('/api/assets/'+asset)).status,401);
+  const part=await call('/api/assets/'+asset,{actor:'partner',headers:{Range:'bytes=0-3'},raw:true});assert.equal(part.status,206);assert.equal(Buffer.from(part.data).toString(),'RIFF');
+  assert.equal((await call('/api/music',{actor:'me',method:'PUT',body:{assetId:asset,name:'测试音乐'}})).status,200);
+  assert.equal((await call('/api/state',{actor:'partner'})).data.music.name,'测试音乐');
+ });
+ await t.test('backup and restore verify hashes and preserve shared data, revoke sessions',async()=>{
+  const snapshot=await createBackup(app.db,dataDir),destination=path.join(dataDir,'restore-check');await restoreBackup(snapshot,destination);
+  const restored=new DatabaseSync(path.join(destination,'app.sqlite'));try{assert.equal(restored.prepare('SELECT count(*) n FROM users').get().n,2);assert.equal(restored.prepare('SELECT count(*) n FROM sessions').get().n,0);assert.equal(restored.prepare('SELECT count(*) n FROM meetings').get().n,1);}finally{restored.close();}
+  assert.equal((await readFile(path.join(destination,'assets',asset))).subarray(0,4).toString(),'RIFF');
+  await writeFile(path.join(snapshot,'assets',asset),'corrupted');await assert.rejects(()=>restoreBackup(snapshot,path.join(dataDir,'bad-restore')),/校验失败/);
+  await assert.rejects(()=>restoreBackup(snapshot,destination));
+ });
+ await t.test('password changes verify the old password and revoke existing sessions',async()=>{
+  assert.equal((await call('/api/password',{actor:'me',method:'POST',body:{current:'wrong',next:'next-test-password-123'}})).status,400);
+  const oldCookie=actors.me.cookie;
+  const changed=await call('/api/password',{actor:'me',method:'POST',body:{current:'test-pass-me-123',next:'next-test-password-123'}});assert.equal(changed.status,200);capture('me',changed);
+  assert.equal((await call('/api/state',{headers:{Cookie:oldCookie}})).status,401);
+  assert.equal((await call('/api/login',{method:'POST',body:{name:'甲',password:'test-pass-me-123'}})).status,401);
+  const signedIn=await call('/api/login',{method:'POST',body:{name:'甲',password:'next-test-password-123'}});assert.equal(signedIn.status,200);
+  const state=await call('/api/state',{actor:'me'});assert.equal(state.data.viewer.id,'me');assert.equal(state.data.csrf,actors.me.csrf);
+ });
+ await t.test('repeated invalid login attempts are limited',async()=>{
+  let result;for(let i=0;i<11;i++)result=await call('/api/login',{method:'POST',body:{name:'不存在',password:'bad'}});assert.equal(result.status,429);
+ });
+ await t.test('logout revokes the session and protected access',async()=>{assert.equal((await call('/api/logout',{actor:'me',method:'POST'})).status,200);assert.equal((await call('/api/state',{actor:'me'})).status,401);});
+});
+
+test('public binding requires HTTPS origin and a private bootstrap token',async()=>{
+ await assert.rejects(()=>createApp({publicOrigin:'http://example.com',setupToken:'x'.repeat(32)}),/HTTPS/);
+ await assert.rejects(()=>createApp({publicOrigin:'https://example.com',setupToken:'short'}),/SETUP_TOKEN/);
+});
+
+test('production setup checks the bootstrap secret and issues Secure cookies',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-public-test-')),secret='test-bootstrap-secret-'.repeat(3);
+ const app=await createApp({dataDir,publicOrigin:'https://pair.example',setupToken:secret});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const base='http://127.0.0.1:'+app.server.address().port,body=JSON.stringify({me:{name:'甲',password:'test-me-password'},partner:{name:'乙',password:'test-partner-password'}});
+ const headers={Host:'pair.example',Origin:'https://pair.example','Content-Type':'application/json','X-Setup-Token':'wrong'};
+ const setup=()=>new Promise((resolve,reject)=>{const req=httpRequest(base+'/api/setup',{method:'POST',headers},res=>{res.resume();res.on('end',()=>resolve({status:res.statusCode,headers:res.headers}));});req.on('error',reject);req.end(body);});
+ assert.equal((await setup()).status,403);
+ headers['X-Setup-Token']=secret;
+ const created=await setup();assert.equal(created.status,201);assert.match(created.headers['set-cookie'][0],/; Secure/);
+ assert.equal((await fetch(base+'/api/health')).status,200);
+});
+
+
+test('public trial keeps setup local, preserves CSRF and uses secure public cookies',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-tunnel-test-'));
+ const app=await createApp({dataDir,publicOrigin:'https://pair.trycloudflare.com',setupToken:'x'.repeat(48),localSetupOnly:true,eventsEnabled:false});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const port=app.server.address().port,localOrigin='http://127.0.0.1:'+port;
+ const send=(route,headers={},method='GET',input)=>new Promise((resolve,reject)=>{const req=httpRequest(localOrigin+route,{method,headers},res=>{const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>{const text=Buffer.concat(parts).toString();resolve({status:res.statusCode,headers:res.headers,data:text?JSON.parse(text):null});});});req.on('error',reject);req.end(input&&JSON.stringify(input));});
+ const publicHeaders={Host:'pair.trycloudflare.com',Origin:'https://pair.trycloudflare.com','Content-Type':'application/json','CF-Connecting-IP':'203.0.113.1'};
+ assert.equal((await send('/api/session',publicHeaders)).data.setupAllowed,false);
+ const input={me:{name:'甲',password:'trial-me-password'},partner:{name:'乙',password:'trial-partner-password'}};
+ assert.equal((await send('/api/setup',publicHeaders,'POST',input)).status,403);
+ assert.equal((await send('/api/session',{...publicHeaders,Host:'127.0.0.1:'+port})).status,403);
+ const local=await send('/api/setup',{Origin:localOrigin,'Content-Type':'application/json'},'POST',input);assert.equal(local.status,201);assert(!local.headers['set-cookie'][0].includes('; Secure'));
+ const login=await send('/api/login',publicHeaders,'POST',{name:'甲',password:'trial-me-password'});assert.equal(login.status,200);assert.match(login.headers['set-cookie'][0],/; Secure/);
+ publicHeaders.Cookie=login.headers['set-cookie'][0].split(';')[0];publicHeaders['X-CSRF-Token']=login.data.csrf;
+ assert.equal((await send('/api/state',publicHeaders)).data.realtime,false);
+ assert.equal((await send('/api/events',publicHeaders)).status,204);
+ assert.equal((await send('/api/meetings/2026-12-12',{...publicHeaders,Origin:localOrigin},'PUT')).status,403);
+ assert.equal((await send('/api/meetings/2026-12-12',publicHeaders,'PUT')).status,200);
+});

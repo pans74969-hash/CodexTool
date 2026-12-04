@@ -1,0 +1,27 @@
+body[data-auth=locked]>main{display:none}
+#auth-screen{min-height:100dvh;display:grid;place-items:center;padding:28px;background:#fffefb}
+.auth-card{width:min(100%,360px);padding:28px;background:#fff;border:1px solid #efedf4;border-radius:12px;box-shadow:0 4px 24px #29213f06}
+.auth-card h1{font-size:23px;font-weight:500;margin:0 0 12px}
+#auth-description{font-size:13px;color:#82798c;margin:0 0 20px}
+.auth-card label{display:flex;flex-direction:column;gap:6px;margin:12px 0;font-size:13px;color:#786f83}
+.auth-card input,.auth-card select,#password-form input{width:100%;min-height:38px;padding:8px 10px;border:1px solid #e5e1ec;border-radius:6px;background:#fff;font:inherit;color:#4e455c}
+.auth-card input:focus,.auth-card select:focus,#password-form input:focus{outline:2px solid #d8d3fa;outline-offset:1px}
+#auth-submit{width:100%;padding:10px;border:0;border-radius:6px;background:#e9e7ff;color:#5753c7;font-size:14px}
+#auth-error{font-size:12px;color:#a35e70;margin:10px 0}#auth-error:empty{display:none}
+.quiet-button{display:block;margin:17px auto 0;border:0;background:none;font-size:12px;color:#8a8195}
+#account-toggle,#board-edit{height:31px;max-width:86px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:1px solid #efedf4;border-radius:7px;padding:3px 9px;background:#fff;color:#7a7186;font-size:12px}
+#account-toggle:hover,#board-edit:hover{background:#f1f0ff}
+#board-edit[data-editing=true]{color:#6259bf;background:#eeebff}
+#account-panel{position:fixed;inset:auto;margin:0;width:min(260px,calc(100vw - 24px));max-height:calc(100dvh - 85px);overflow:auto;padding:12px;border:1px solid #efedf4;border-radius:10px;background:#fff;color:#62576f;box-shadow:0 5px 22px #29213f17;font-size:13px}
+#account-panel strong{display:block;padding:4px 8px 10px;font-weight:500}
+#account-panel>button,#account-panel summary,#password-form button{display:block;width:100%;padding:9px 8px;border:0;border-radius:5px;background:none;color:inherit;text-align:left;font:inherit;cursor:pointer}
+#account-panel button:hover,#account-panel summary:hover{background:#f1f0ff}
+#account-panel button:disabled{opacity:.4;cursor:wait}
+#password-form input{margin:4px 0;font-size:12px}#password-form button{color:#6965db}
+#account-feedback{font-size:12px;color:#8a7d96;margin:8px;line-height:1.7}#account-feedback:empty{display:none}
+#board-save-status{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.header-right{gap:10px}
+@media(max-width:600px){.header-right{gap:6px}.page-header time{display:none}#board-save-status{max-width:80px;font-size:11px}#board-edit{padding:3px 7px}#account-toggle{max-width:52px}}
+
+.board-edit-short{display:none}
+@media(max-width:480px){.board-edit-full{display:none}.board-edit-short{display:inline}#board-save-status{max-width:40px;min-width:0}#account-toggle{max-width:42px}}

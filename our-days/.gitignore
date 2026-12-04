@@ -1,0 +1,13 @@
+node_modules/
+.npm-cache/
+data/
+.env
+*.log
+.qa/
+config/
+backup-code/
+logs/
+tools/cloudflared.exe
+
+handoff-backups/
+迁移核对.json

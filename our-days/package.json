@@ -1,0 +1,23 @@
+{
+  "name": "our-days-board",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server.mjs",
+    "test": "node --test --test-isolation=none test/server.test.mjs test/client-sync.test.mjs test/objects.test.mjs",
+    "backup": "node scripts/backup.mjs"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  }
+}

@@ -1,0 +1,11 @@
+node_modules
+.npm-cache
+data
+.qa
+tmp
+.env
+.git
+*.log
+test
+
+handoff-backups/
