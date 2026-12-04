@@ -5,10 +5,12 @@ export function keepTextEditorAboveKeyboard(api){
  const host=window.parent,viewport=host.visualViewport;
  const mobile=host.matchMedia('(any-pointer: coarse)');
  if(!viewport)return ()=>{};
+ const root=document.getElementById('root');
+ const reducedMotion=host.matchMedia('(prefers-reduced-motion: reduce)');
 
  const visibleHeight=()=>viewport.height*viewport.scale;
  const keyboardIsVisible=()=>Math.max(host.document.documentElement.clientHeight,restingHeight)-visibleHeight()>=100;
- let editor=null,done=null,preview=null,caret=null,draft=null,focusArea='',focusZoom=1,request=0,submitTimer,hadKeyboard=false,composing=false;
+ let editor=null,done=null,preview=null,caret=null,draft=null,camera=null,focusArea='',request=0,focusDeadline=0,submitTimer,hadKeyboard=false,composing=false;
  let restingHeight=visibleHeight(),restingWidth=host.innerWidth;
  function resetPosition(){
   editor?.classList.remove('mobile-keyboard-editor');
@@ -18,12 +20,14 @@ export function keepTextEditorAboveKeyboard(api){
  const clear=()=>{
   clearTimeout(submitTimer);hadKeyboard=false;composing=false;
   resetPosition();
+  root.classList.remove('mobile-text-active');
+  editor?.classList.remove('mobile-text-session');
   for(const event of ['input','select','keyup','pointerup','compositionupdate'])editor?.removeEventListener(event,schedule);
   editor?.removeEventListener('compositionstart',onComposition);
   editor?.removeEventListener('compositionend',onComposition);
   done?.remove();done=null;
   preview?.remove();preview=null;caret=null;
-  draft=null;focusArea='';
+  draft=null;camera=null;focusArea='';
   editor=null;
  };
  function onComposition(event){composing=event.type==='compositionstart';done.disabled=composing;schedule();}
@@ -60,61 +64,59 @@ export function keepTextEditorAboveKeyboard(api){
   }));
  }
 
- function showPosition(left,top,right,bottom,keyboardBottom,container){
+ const ease=t=>1-(1-t)**3;
+ function showPosition(left,top,right,bottom,container,time,follow=true){
   const state=api.getAppState(),editing=state.editingTextElement;
-  if(!editing)return;
+  if(!editing){if(time<focusDeadline)schedule();return;}
   const element=api.getSceneElements().find(item=>item.id===editing.id)??editing;
   draft=element;
-  const area=[editing.id,...[left,top,right,keyboardBottom].map(Math.round)].join('|');
+  const area=[editing.id,...[left,top,right,bottom].map(Math.round)].join('|');
   const first=focusArea!==area;
-  const minX=left+16,minY=top+4,maxX=right-16;
-  const maxWidth=maxX-minX;
-  const value=editor.value,textWidth=value?element.width:0;
-  if(first){
-   focusArea=area;
-   focusZoom=Math.max(.25,Math.min(1.4,24/element.fontSize,maxWidth/Math.max(1,textWidth)));
-  }
-  const zoom=focusZoom;
-  const width=Math.min(maxWidth,Math.max(2,textWidth*zoom));
-  const lineHeight=element.fontSize*zoom*element.lineHeight;
-  const height=Math.min(Math.max(lineHeight,bottom-minY),Math.max(lineHeight,element.height*zoom));
   const point=sceneCoordsToViewportCoords({sceneX:element.x,sceneY:element.y},state);
-  const latestY=Math.max(minY,bottom-height);
-  const nextX=first?(minX+maxX-width)/2:Math.max(minX,Math.min(point.x,maxX-width));
-  const nextY=first?(minY+latestY)/2:Math.max(minY,Math.min(point.y,latestY));
-  if(first||Math.abs(state.zoom.value-zoom)>.01||Math.abs(nextX-point.x)>.75||Math.abs(nextY-point.y)>.75){
-   api.updateScene({appState:{zoom:{value:zoom},scrollX:(nextX-state.offsetLeft)/zoom-element.x,scrollY:(nextY-state.offsetTop)/zoom-element.y},captureUpdate:CaptureUpdateAction.NEVER});
-   schedule();
+  const minX=left+16,minY=top+4,maxX=right-16,maxWidth=maxX-minX;
+  const value=editor.value,textWidth=value?element.width:0,zoom=state.zoom.value;
+  const runOffEdge=!camera&&(point.x<minX-4||point.x+Math.min(maxWidth,textWidth*zoom)>maxX+4);
+  if(follow&&(first||runOffEdge)){
+   focusArea=area;
+   const nextZoom=first?Math.max(.25,Math.min(1.45,30/element.fontSize,maxWidth/Math.max(1,textWidth))):zoom;
+   const width=Math.min(maxWidth,textWidth*nextZoom);
+   const lineHeight=element.fontSize*nextZoom*element.lineHeight;
+   const height=Math.min(Math.max(lineHeight,bottom-minY),Math.max(lineHeight,element.height*nextZoom));
+   camera={start:time,from:point,zoom,nextZoom,x:(minX+maxX-width)/2,y:(minY+Math.max(minY,bottom-height))/2};
+  }
+  if(camera&&follow){
+   const progress=reducedMotion.matches?1:Math.min(1,(time-camera.start)/280);
+   const slide=ease(Math.min(1,progress/.72)),zoomProgress=ease(Math.max(0,(progress-.24)/.76));
+   const x=camera.from.x+(camera.x-camera.from.x)*slide,y=camera.from.y+(camera.y-camera.from.y)*slide;
+   const scale=camera.zoom+(camera.nextZoom-camera.zoom)*zoomProgress;
+   if(Math.abs(point.x-x)>.5||Math.abs(point.y-y)>.5||Math.abs(zoom-scale)>.001){
+    api.updateScene({appState:{zoom:{value:scale},scrollX:(x-state.offsetLeft)/scale-element.x,scrollY:(y-state.offsetTop)/scale-element.y},captureUpdate:CaptureUpdateAction.NEVER});
+    schedule();
+   }
+   const arrived=Math.abs(point.x-x)<.75&&Math.abs(point.y-y)<.75&&Math.abs(zoom-scale)<.005;
+   if(progress===1&&(arrived||time-camera.start>340))camera=null;
+   else schedule();
   }
   const cursor=editor.selectionDirection==='backward'?editor.selectionStart:editor.selectionEnd;
-  preview.replaceChildren(document.createTextNode(value.slice(0,cursor)),caret,document.createTextNode(value.slice(cursor)));
+  if(preview.textContent!==value||caret.previousSibling?.textContent.length!==cursor){
+   preview.replaceChildren(document.createTextNode(value.slice(0,cursor)),caret,document.createTextNode(value.slice(cursor)));
+  }
   preview.hidden=false;
-  Object.assign(preview.style,{left:`${nextX-container.left}px`,top:`${nextY-container.top}px`,maxWidth:`${maxX-nextX}px`,
-   maxHeight:`${Math.max(lineHeight,bottom-nextY)}px`,fontFamily:editor.style.fontFamily,fontSize:`${element.fontSize*zoom}px`,
+  Object.assign(preview.style,{left:`${point.x-container.left}px`,top:`${point.y-container.top}px`,maxWidth:`${Math.max(16,maxX-point.x)}px`,
+   maxHeight:`${Math.max(element.fontSize*zoom*element.lineHeight,bottom-point.y)}px`,fontFamily:editor.style.fontFamily,fontSize:`${element.fontSize*zoom}px`,
    lineHeight:String(element.lineHeight),color:element.strokeColor});
   if(caret.offsetTop<preview.scrollTop)preview.scrollTop=caret.offsetTop;
   else if(caret.offsetTop+caret.offsetHeight>preview.scrollTop+preview.clientHeight)preview.scrollTop=caret.offsetTop+caret.offsetHeight-preview.clientHeight;
  }
  function schedule(){if(!request)request=requestAnimationFrame(position);}
- function position(){
+ function position(time){
   request=0;
-  if(!mobile.matches||host.innerWidth!==restingWidth){
+  if(!mobile.matches){clear();return;}
+  if(host.innerWidth!==restingWidth){
    restingHeight=visibleHeight();restingWidth=host.innerWidth;
-   hadKeyboard=false;clearTimeout(submitTimer);
-   resetPosition();
-   return;
+   hadKeyboard=false;clearTimeout(submitTimer);focusArea='';camera=null;
   }
   if(!editor?.isConnected){clear();restingHeight=visibleHeight();return;}
-
-  if(!keyboardIsVisible()){
-   resetPosition();
-   if(hadKeyboard&&!composing){
-    clearTimeout(submitTimer);
-    submitTimer=setTimeout(()=>{if(!keyboardIsVisible())submit();},180);
-   }
-   return;
-  }
-  hadKeyboard=true;clearTimeout(submitTimer);
 
   const frame=window.frameElement.getBoundingClientRect();
   const container=editor.offsetParent?.getBoundingClientRect();
@@ -124,6 +126,17 @@ export function keepTextEditorAboveKeyboard(api){
   const top=Math.max(0,viewport.offsetTop-frame.top);
   const bottom=Math.min(frame.height,viewport.offsetTop+viewport.height-frame.top);
   if(bottom-top<60||right-left<56){resetPosition();return;}
+
+  if(!keyboardIsVisible()){
+   editor.classList.remove('mobile-keyboard-editor');done.hidden=true;
+   showPosition(left,top,right,bottom,container,time,!hadKeyboard);
+   if(hadKeyboard&&!composing){
+    clearTimeout(submitTimer);
+    submitTimer=setTimeout(()=>{if(!keyboardIsVisible())submit();},180);
+   }
+   return;
+  }
+  hadKeyboard=true;clearTimeout(submitTimer);
 
   const available=bottom-top,width=Math.min(right-left-24,520);
   const center=(left+right)/2-container.left,keyboardEdge=bottom-container.top-12;
@@ -142,12 +155,16 @@ export function keepTextEditorAboveKeyboard(api){
   editor.classList.add('mobile-keyboard-editor');
   style.setProperty('--mobile-text-height',`${editor.scrollHeight+2}px`);
   if(editor.selectionEnd===editor.value.length&&editor.scrollHeight>editor.clientHeight)editor.scrollTop=editor.scrollHeight;
-  showPosition(left,top,right,Math.max(top+12,bottom-12-actionSpace-editorHeight-8),bottom,container);
+  showPosition(left,top,right,Math.max(top+12,bottom-12-actionSpace-editorHeight-8),container,time);
  }
 
  function focus(event){
   if(!mobile.matches||!event.target.matches?.('textarea.excalidraw-wysiwyg'))return;
+  if(editor===event.target)return;
   clear();editor=event.target;
+  focusDeadline=performance.now()+150;
+  root.classList.add('mobile-text-active');
+  editor.classList.add('mobile-text-session');
   done=document.createElement('button');
   done.type='button';done.textContent='完成';done.className='mobile-keyboard-done';done.hidden=true;
   done.addEventListener('pointerdown',event=>event.preventDefault());
