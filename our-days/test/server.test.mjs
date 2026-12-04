@@ -9,6 +9,17 @@ import {brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {createApp} from '../lib/app.mjs';
 import {createBackup,restoreBackup} from '../lib/backup.mjs';
 
+test('whiteboard meetings support single dates and recurring schedules',()=>{
+ const {compile,isMeeting,occurrences,nearestMeeting}=globalThis.CalendarRules;
+ const rules=compile('每周三谈心\n2026年12月15日见面\n每月31日见面\n2026-02-30 见面',[],'2026-12-04');
+ assert.deepEqual(occurrences(rules,'2026-12-09').map(rule=>rule.title),['谈心']);
+ assert.deepEqual(occurrences(rules,'2026-12-15').filter(isMeeting).map(rule=>rule.kind),['once']);
+ assert.equal(nearestMeeting(rules,'2026-12-04'),'2026-12-15');
+ assert.equal(nearestMeeting(rules,'2027-02-01'),'2027-03-31');
+ assert.equal(nearestMeeting(compile('2026-12-15 见面',[],'2026-12-25'),'2026-12-25'),'2026-12-15');
+ assert.match(rules.at(-1).error,/日期无效/);
+});
+
 test('bundled music comes first and server tracks stream only to signed-in users',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-music-'));
  const app=await createApp({dataDir});

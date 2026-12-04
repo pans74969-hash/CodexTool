@@ -61,7 +61,7 @@ function staticEncoding(acceptEncoding=''){
 
 const appScripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
 const editorAssets=['editor/editor.js','editor/editor.css','editor-bootstrap.js'];
-const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js','meeting-sync.js',...appScripts,'editor.html',...editorAssets];
+const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js',...appScripts,'editor.html',...editorAssets];
 const fileStamp=info=>[info.size,info.mtimeMs,info.ctimeMs].join(':');
 const moodCatalogs=new WeakMap();
 function moodCatalog(asset,filename){
@@ -305,6 +305,11 @@ export async function createApp(options={}){
   return {elements:value.elements,files};
  }
  function compileRules(scene,previous=document('rules').value){const text=scene.elements.filter(e=>!e.isDeleted&&e.type==='text'&&e.customData?.role!=='heading').map(e=>e.originalText??e.text??'').join('\n');return globalThis.CalendarRules.compile(text,previous,day());}
+ db.exec('BEGIN IMMEDIATE');try{
+  const savedRules=document('rules').value,compiledRules=compileRules(document('board').value,savedRules);
+  if(JSON.stringify(savedRules)!==JSON.stringify(compiledRules))putDocument('rules',compiledRules);
+  db.exec('COMMIT');
+ }catch(error){db.exec('ROLLBACK');db.close();throw error;}
  async function automaticBackup(){if(!configured()||backupPending)return;const last=document('last-backup')?.value;if(last===day())return;backupPending=createBackup(db,dataDir).then(()=>putDocument('last-backup',day())).catch(error=>console.error('Backup failed:',error.message)).finally(()=>{backupPending=null;});await backupPending;}
 
  const server=http.createServer(async(req,res)=>{

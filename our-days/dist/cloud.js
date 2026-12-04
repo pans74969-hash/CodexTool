@@ -13,7 +13,6 @@
  for(const name of ['calendar','whiteboard']){get('view-'+name).hidden=name!==openingView;get('tab-'+name).setAttribute('aria-selected',String(name===openingView));}
 
  let setup=false,connected=false;
- const meetingSync=new MeetingSync({send:op=>{if(user?.id!==op.by)throw Error('账号已切换，请重新操作');return request('/api/meetings/'+op.date,{method:op.clear?'DELETE':'PUT',keepalive:true});},changed:()=>publishState(),saved:value=>updateState(value)});
 
  async function request(route,options={}){
   const method=options.method||'GET',headers={...options.headers};if(method!=='GET'&&csrf)headers['X-CSRF-Token']=csrf;
@@ -23,10 +22,8 @@
   if(!response.ok){let data;try{data=await response.json();}catch{}const error=Object.assign(Error(data?.error||'连接失败，请重试'),{status:response.status,data});if(response.status===401&&started){window.SitePopovers.close();get('background-audio')?.pause();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);document.body.dataset.auth='locked';auth.hidden=false;get('auth-form').hidden=false;get('auth-retry').hidden=true;setup=false;get('auth-title').textContent='请重新登录';get('setup-fields').hidden=true;get('login-fields').hidden=false;get('auth-submit').textContent='登录';for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=false;for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=true;}throw error;}
   if(options.raw)return response;return response.json();
  }
- function updateState(value){if(value.meetings&&value.meetings!==shared?.meetings)meetingSync.accept(value.meetings);publishState(value);}
- function publishState(value=shared){
+ function updateState(value){
   if(!value)return;
-  value={...value,meetings:meetingSync.items,meetingSync:meetingSync.status};
   if((value.moodRevision??0)<shared?.moodRevision){
    value.moodRevision=shared.moodRevision;
    value.moods=shared.moods;
@@ -40,11 +37,11 @@
  }
  function refresh(){
   if(refreshing)return refreshing;
-  const version=meetingSync.version,token=csrf,headers=stateTag?{'If-None-Match':stateTag}:{};
+  const token=csrf,headers=stateTag?{'If-None-Match':stateTag}:{};
   return refreshing=request('/api/state',{raw:true,allowNotModified:true,headers}).then(async response=>{
    if(response.status===304)return;
    const value=await response.json();
-   if(version!==meetingSync.version||token!==csrf)return;
+   if(token!==csrf)return;
    updateState(value);stateTag=response.headers.get('ETag')||'';
   }).finally(()=>{refreshing=null;});
  }
@@ -124,12 +121,10 @@
   const state=await request('/api/migrate',{method:'POST',body:{board:{elements:value.board.elements,files},meetings:value.meetings||[],moods:value.moods,rules:value.rules||[],music,legacy:value.legacy||{}}});updateState(state);window.dispatchEvent(new Event('cloud-board-refresh'));return state;
  }
  window.Cloud={request,prefetchBoard,openBoard,clientId,get user(){return user;},get state(){return shared;},refresh,upload,assetBlob,loadFiles,uploadSceneFiles,
-  meeting(date,clear){return meetingSync.change(date,clear,user.id);},
-  retryMeetings(){return meetingSync.retry();},
   async setMood(date,mood){
    const session=csrf;
    const result=await request('/api/moods/'+date,mood===null?{method:'DELETE'}:{method:'PUT',body:{mood}});
-   if(session===csrf)publishState({...shared,...result});
+   if(session===csrf)updateState({...shared,...result});
   },
   async acquire(){return request('/api/board/lease',{method:'POST',body:{clientId}});},
   async renew(token){return request('/api/board/lease',{method:'POST',body:{clientId},headers:{'X-Edit-Lease':token}});},
@@ -192,7 +187,6 @@
   try{if(!connected){await connect();return;}const value=setup?await request('/api/setup?initial=1',{method:'POST',headers:{'X-Setup-Token':get('setup-token').value},body:{me:{name:get('setup-me-name').value,password:get('setup-me-password').value},partner:{name:get('setup-partner-name').value,password:get('setup-partner-password').value}}}):await request('/api/login?initial=1',{method:'POST',body:{name:get('login-name').value.trim(),password:get('login-password').value}});user=value.user;csrf=value.csrf;get('auth-form').reset();await start(value.initialState);}catch(error){get('auth-error').textContent=error.message;}finally{get('auth-submit').disabled=false;}
  };
  setInterval(()=>{if(!document.hidden&&user&&document.body.dataset.auth==='ready')refresh().catch(()=>{});},15000);
- window.addEventListener('beforeunload',event=>{if(meetingSync.pending.size){event.preventDefault();event.returnValue='';}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)refresh().catch(()=>{});});
  function connectionError(error){auth.hidden=false;document.body.dataset.auth='locked';get('auth-title').textContent='连接失败';get('auth-description').textContent=error.message;get('auth-form').hidden=true;get('auth-retry').hidden=false;}
  get('auth-retry').onclick=()=>connect().catch(connectionError);
