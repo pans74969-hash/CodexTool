@@ -1,0 +1,11 @@
+{
+  "name": "nienie",
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node build.cjs && node tests/check.cjs"
+  }
+}
