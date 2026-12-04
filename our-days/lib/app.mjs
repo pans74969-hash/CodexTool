@@ -2,7 +2,7 @@ import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
-import {readFile,writeFile,mkdir,stat} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,stat,readdir,lstat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {brotliCompress,constants as zlibConstants,gzip} from 'node:zlib';
 import path from 'node:path';
@@ -134,8 +134,39 @@ function mediaType(data,declared){
  throw fail(415,'仅支持常用图片或音频文件');
 }
 
+const musicTypes={'.mp3':'audio/mpeg','.m4a':'audio/mp4','.aac':'audio/aac','.wav':'audio/wav','.ogg':'audio/ogg','.oga':'audio/ogg','.opus':'audio/ogg','.flac':'audio/flac','.webm':'audio/webm'};
+
+async function folderTracks(directory){
+ const entries=await readdir(directory,{withFileTypes:true}).catch(error=>{
+  if(error.code==='ENOENT')return [];
+  throw error;
+ });
+ return entries.filter(entry=>entry.isFile()&&Object.hasOwn(musicTypes,path.extname(entry.name).toLowerCase()))
+  .sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true}))
+  .map(({name})=>({id:hash(name),name:path.parse(name).name,file:path.join(directory,name),mime:musicTypes[path.extname(name).toLowerCase()]}));
+}
+
+function streamMedia(req,res,file,{size,mime}){
+ let start=0,end=size-1,status=200;
+ const range=req.headers.range;
+ if(range){
+  const match=range.match(/^bytes=(\d*)-(\d*)$/);
+  if(!match||(!match[1]&&!match[2]))throw fail(416,'范围无效');
+  if(!match[1])start=Math.max(0,size-Number(match[2]));
+  else{start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]));}
+  if(start>end||start>=size)throw fail(416,'范围无效');
+  status=206;
+ }
+ const headers={'Content-Type':mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline'};
+ if(status===206)headers['Content-Range']=`bytes ${start}-${end}/${size}`;
+ res.writeHead(status,headers);
+ if(req.method==='HEAD'||size===0)res.end();
+ else createReadStream(file,{start,end}).on('error',()=>res.destroy()).pipe(res);
+}
+
 export async function createApp(options={}){
  const dataDir=path.resolve(options.dataDir||process.env.DATA_DIR||fileURLToPath(new URL('../data/',import.meta.url)));
+ const musicDir=path.join(dataDir,'music');
  const publicDir=path.resolve(options.publicDir||fileURLToPath(new URL('../dist/',import.meta.url)));
  const getStatic=staticCache();
  const publicOrigin=options.publicOrigin??process.env.APP_ORIGIN??'';
@@ -146,6 +177,15 @@ export async function createApp(options={}){
  if(publicOrigin&&(!/^https:\/\//.test(publicOrigin)||new URL(publicOrigin).origin!==publicOrigin))throw Error('APP_ORIGIN 必须是完整 HTTPS 来源，不含路径');
  if(publicOrigin&&setupToken.length<32)throw Error('部署环境必须设置至少 32 字符的 SETUP_TOKEN');
  await mkdir(path.join(dataDir,'assets'),{recursive:true,mode:0o700});
+ await mkdir(musicDir,{recursive:true,mode:0o700});
+ let playlist;
+ async function musicTracks(){
+  const stamp=await stat(musicDir).then(fileStamp).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+  if(stamp===null){playlist=null;return [];}
+  if(playlist?.stamp===stamp)return playlist.tracks;
+  const next={stamp,tracks:folderTracks(musicDir)};playlist=next;
+  try{return await next.tracks;}catch(error){if(playlist===next)playlist=null;throw error;}
+ }
  const db=new DatabaseSync(path.join(dataDir,'app.sqlite'),{timeout:5000});
  db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
  CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,password_hash TEXT NOT NULL);
@@ -360,9 +400,22 @@ export async function createApp(options={}){
    if(assetRoute&&['GET','HEAD'].includes(method)){
     const asset=db.prepare('SELECT * FROM assets WHERE id=?').get(assetRoute[1]);if(!asset)throw fail(404,'附件不存在');
     const file=path.join(dataDir,'assets',asset.id);const info=await stat(file);if(info.size!==asset.size)throw fail(500,'附件校验失败');
-    let start=0,end=asset.size-1,status=200;const range=req.headers.range;
-    if(range){const match=range.match(/^bytes=(\d*)-(\d*)$/);if(!match||(!match[1]&&!match[2]))throw fail(416,'范围无效');if(!match[1])start=Math.max(0,asset.size-Number(match[2]));else{start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]));}if(start>end||start>=asset.size)throw fail(416,'范围无效');status=206;}
-    const headers={'Content-Type':asset.mime,'Content-Length':end-start+1,'Accept-Ranges':'bytes','Content-Disposition':'inline'};if(status===206)headers['Content-Range']=`bytes ${start}-${end}/${asset.size}`;res.writeHead(status,headers);if(method==='HEAD')res.end();else createReadStream(file,{start,end}).on('error',()=>res.destroy()).pipe(res);return;
+    streamMedia(req,res,file,asset);return;
+   }
+   if(route==='/api/background-music'&&method==='GET'){
+    const tracks=await musicTracks();
+    json(res,200,tracks.map(({id,name,mime})=>({name,mime,url:'/api/background-music/'+id})));return;
+   }
+   const trackRoute=route.match(/^\/api\/background-music\/([a-f0-9]{64})$/);
+   if(trackRoute&&['GET','HEAD'].includes(method)){
+    const track=(await musicTracks()).find(item=>item.id===trackRoute[1]);
+    if(!track)throw fail(404,'音乐不存在');
+    const info=await lstat(track.file).catch(error=>{
+     if(error.code==='ENOENT')throw fail(404,'音乐不存在');
+     throw error;
+    });
+    if(!info.isFile())throw fail(404,'音乐不存在');
+    streamMedia(req,res,track.file,{mime:track.mime,size:info.size});return;
    }
    if(route==='/api/music'&&method==='PUT'){
     const input=await body(req,4096),asset=db.prepare('SELECT * FROM assets WHERE id=?').get(typeof input.assetId==='string'?input.assetId:'');if(!asset?.mime.startsWith('audio/'))throw fail(400,'音乐附件无效');

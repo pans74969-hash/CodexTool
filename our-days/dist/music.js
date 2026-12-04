@@ -5,13 +5,13 @@
  let preferences={volume:.3,autoplay:true};
  try{const saved=JSON.parse(localStorage.getItem(KEY)||'{}');if(Number.isFinite(saved.volume))preferences.volume=Math.max(0,Math.min(1,saved.volume));if(typeof saved.autoplay==='boolean')preferences.autoplay=saved.autoplay;}catch{}
  let objectURL='',trackName='',currentAssetId='',uploading=false,needsGesture=false,request=0,loading=true;
+ let playlist=[],trackIndex=0;
  audio.volume=preferences.volume;
  get('music-volume').value=Math.round(preferences.volume*100);get('music-volume-value').value=Math.round(preferences.volume*100)+'%';get('music-autoplay').checked=preferences.autoplay;
  function savePreferences(){try{localStorage.setItem(KEY,JSON.stringify(preferences));}catch{feedback.textContent='设置未保存';}}
- async function readTrack(){return Cloud.state.music;}
  async function storeTrack(track){uploading=true;choose.disabled=true;try{const saved=await Cloud.setMusic(track);currentAssetId=saved.assetId;}finally{uploading=false;render();}}
  function render(){
-  toggle.disabled=loading;choose.disabled=loading||uploading;
+  toggle.disabled=loading;choose.disabled=loading||uploading;choose.hidden=playlist.length>0;
   const playing=!!objectURL&&!audio.paused;
   toggle.dataset.playing=String(playing);toggle.setAttribute('aria-label',!objectURL?'选择音乐':playing?'暂停音乐':'播放音乐');toggle.title=toggle.getAttribute('aria-label');
   get('music-name').textContent=trackName||'未选择音乐';get('music-name').title=trackName;
@@ -37,7 +37,7 @@
  }
  function useTrack(track){
   ++request;needsGesture=false;audio.pause();const previous=objectURL;
-  objectURL=track.blob?URL.createObjectURL(track.blob):'/api/assets/'+track.assetId;currentAssetId=track.assetId||'';trackName=track.name;audio.preload=track.blob?'metadata':'none';audio.src=objectURL;if(track.blob)audio.load();if(previous.startsWith('blob:'))URL.revokeObjectURL(previous);render();
+  objectURL=track.blob?URL.createObjectURL(track.blob):track.url||'/api/assets/'+track.assetId;currentAssetId=track.assetId||'';trackName=track.name;audio.loop=playlist.length<2;audio.preload=track.blob?'metadata':'none';audio.src=objectURL;if(track.blob)audio.load();if(previous.startsWith('blob:'))URL.revokeObjectURL(previous);render();
  }
  toggle.addEventListener('click',()=>{if(!objectURL){openPanel();return;}if(audio.paused)playMusic();else{++request;needsGesture=false;audio.pause();}});
  choose.addEventListener('click',()=>{fileInput.value='';fileInput.click();});
@@ -52,10 +52,23 @@
  get('music-volume').addEventListener('input',e=>{preferences.volume=Number(e.target.value)/100;audio.volume=preferences.volume;get('music-volume-value').value=e.target.value+'%';savePreferences();});
  get('music-autoplay').addEventListener('change',e=>{preferences.autoplay=e.target.checked;if(!preferences.autoplay)needsGesture=false;savePreferences();});
  for(const event of ['play','pause','ended','emptied'])audio.addEventListener(event,render);
+ audio.addEventListener('ended',()=>{
+  if(playlist.length<2)return;
+  trackIndex=(trackIndex+1)%playlist.length;
+  useTrack(playlist[trackIndex]);playMusic();
+ });
  audio.addEventListener('error',()=>{needsGesture=false;feedback.textContent='无法播放，请换一首音乐';render();});
  function retryAutoplay(e){if(needsGesture&&preferences.autoplay&&e.isTrusted&&!e.target.closest('#music-player,#music-panel')&&!(e.target instanceof HTMLInputElement)){needsGesture=false;playMusic();}}
- document.addEventListener('pointerdown',retryAutoplay,{capture:true});document.addEventListener('keydown',retryAutoplay,{capture:true});
- window.addEventListener('cloud-state',event=>{const track=event.detail.music;if(!uploading&&track?.assetId&&track.assetId!==currentAssetId){const playing=!audio.paused;useTrack(track);if(playing)playMusic();}});
+ document.addEventListener('click',retryAutoplay,{capture:true});document.addEventListener('keydown',retryAutoplay,{capture:true});
+ window.addEventListener('cloud-state',event=>{const track=event.detail.music;if(!loading&&!playlist.length&&!uploading&&track?.assetId&&track.assetId!==currentAssetId){const playing=!audio.paused;useTrack(track);if(playing)playMusic();}});
  render();
- readTrack().then(track=>{loading=false;if(track?.assetId){useTrack(track);if(preferences.autoplay)scheduleAutoplay();}render();}).catch(()=>{loading=false;feedback.textContent='音乐读取失败，可重新选择';render();});
+ async function start(){
+  try{playlist=(await Cloud.request('/api/background-music')).filter(track=>audio.canPlayType(track.mime));}
+  catch{feedback.textContent='服务器音乐列表读取失败';}
+  loading=false;
+  const track=playlist[0]||Cloud.state.music;
+  if(track){useTrack(track);if(preferences.autoplay)scheduleAutoplay();}
+  render();
+ }
+ start();
 })();

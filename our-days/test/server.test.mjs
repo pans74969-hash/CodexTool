@@ -9,6 +9,33 @@ import {brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {createApp} from '../lib/app.mjs';
 import {createBackup,restoreBackup} from '../lib/backup.mjs';
 
+test('server music is listed in filename order and streams only to signed-in users',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-music-'));
+ const app=await createApp({dataDir});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const setup=await fetch(origin+'/api/setup',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({me:{name:'甲',password:'abc123'},partner:{name:'乙',password:'def456'}})});
+ assert.equal(setup.status,201);
+ const headers={Cookie:setup.headers.get('set-cookie').split(';')[0]};
+ const route='/api/background-music';
+ assert.equal((await fetch(origin+route)).status,401);
+ assert.deepEqual(await (await fetch(origin+route,{headers})).json(),[]);
+ await writeFile(path.join(dataDir,'music','10-音乐.MP3'),'track two');
+ await writeFile(path.join(dataDir,'music','2-音乐.mp3'),'track one');
+ await writeFile(path.join(dataDir,'music','notes.txt'),'ignore');
+ const tracks=await (await fetch(origin+route,{headers})).json();
+ assert.deepEqual(tracks.map(track=>track.name),['2-音乐','10-音乐']);
+ assert.equal((await fetch(origin+tracks[0].url)).status,401);
+ const part=await fetch(origin+tracks[0].url,{headers:{...headers,Range:'bytes=0-4'}});
+ assert.equal(part.status,206);
+ assert.equal(part.headers.get('content-type'),'audio/mpeg');
+ assert.equal(part.headers.get('content-range'),'bytes 0-4/9');
+ assert.equal(await part.text(),'track');
+ const head=await fetch(origin+tracks[0].url,{headers,method:'HEAD'});
+ assert.equal(head.headers.get('content-length'),'9');
+ assert.equal(await head.text(),'');
+});
+
 test('each person logs in by name and actions use that account even with the same password',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-name-login-'));
  const app=await createApp({dataDir});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
