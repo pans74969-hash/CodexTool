@@ -113,6 +113,25 @@ test('six-character passwords work for setup, login and password changes; five a
  assert.equal((await send('/api/login',{name:'甲',password:'new789'})).status,200);
 });
 
+test('embedded browsers can log in using a same-origin Referer when Origin is missing',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-embedded-login-'));
+ const app=await createApp({dataDir});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const send=(route,body,headers)=>fetch(origin+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+ const me={name:'甲',password:'abc123'};
+ assert.equal((await send('/api/setup',{me,partner:{name:'乙',password:'def456'}},{Origin:origin})).status,201);
+ const referer=origin+'/?from=wechat';
+ for(const headers of [{Referer:referer},{Origin:'null',Referer:referer},{'Sec-Fetch-Site':'same-origin'}]){
+  assert.equal((await send('/api/login',me,headers)).status,200);
+ }
+ for(const headers of [{},{Referer:'https://other.example/'},{Origin:'https://other.example',Referer:referer},{Referer:referer,'Sec-Fetch-Site':'cross-site'}]){
+  const response=await send('/api/login',me,headers);
+  assert.equal(response.status,403);
+  assert.equal((await response.json()).error,'请求来源无效');
+ }
+});
+
 test('two-person server: auth, shared data, leases, migration and verified restore',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-test-'));
  const app=await createApp({dataDir,leaseMs:250});

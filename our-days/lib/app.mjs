@@ -288,7 +288,18 @@ export async function createApp(options={}){
   throw fail(403,'访问来源不匹配');
  }
  function authorizeWrite(req,auth,expected){
-  if(req.headers.origin!==expected||req.headers['sec-fetch-site']==='cross-site')throw fail(403,'请求来源无效');
+  const requestOrigin=req.headers.origin,fetchSite=req.headers['sec-fetch-site'];
+  let sameOrigin=requestOrigin===expected;
+  if(requestOrigin===undefined||requestOrigin==='null'){
+   // Some embedded browsers omit Origin. Use the same-origin Referer instead.
+   const referer=req.headers.referer;
+   if(typeof referer==='string'){
+    try{sameOrigin=new URL(referer).origin===expected;}catch{}
+   }else{
+    sameOrigin=fetchSite==='same-origin';
+   }
+  }
+  if(!sameOrigin||fetchSite==='cross-site')throw fail(403,'请求来源无效');
   if(auth&&req.headers['x-csrf-token']!==auth.csrf)throw fail(403,'登录校验失败，请刷新');
  }
  async function guardedHash(fn){if(hashing>=2)throw fail(429,'请稍后再试');hashing++;try{return await fn();}finally{hashing--;}}
