@@ -10,6 +10,12 @@ window.EXCALIDRAW_ASSET_PATH='/editor/';
 const cloud=parent.Cloud,actor=cloud.user.id,DRAFT='our-days.cloud-draft.v2.'+actor,LEGACY='our-days.cloud-draft.v1',VIEW='our-days.viewport.v1';
 const report=(type,value,extra={})=>parent.postMessage({source:'our-days-editor',type,value,...extra},location.origin);
 let apiRef,model,latestFiles={},knownFiles={},leases=[],selected=[],applying=false,masked=new Map(),assetsDB,timer,draftTimer,retryTimer,saving=null,inFlight=null,lockBusy=false,lockAgain=false,lockTimer,lastSelection='',lastCollaborators='',setRecovery=()=>{},setBlocked=()=>{},legacyDraft=null,processingImage=false;
+let polling=false,viewportTimer,viewportSnapshot,storedViewport;
+function saveViewport(){
+ clearTimeout(viewportTimer);
+ if(viewportSnapshot===storedViewport)return;
+ try{localStorage.setItem(VIEW,viewportSnapshot);storedViewport=viewportSnapshot;}catch{}
+}
 const cachedAssets=new Map();
 function openAssets(){return assetsDB??=new Promise((resolve,reject)=>{const req=indexedDB.open('our-days-whiteboard-assets',1);req.onupgradeneeded=()=>req.result.createObjectStore('files',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function storeAssets(files){const changed=Object.values(files||{}).filter(file=>cachedAssets.get(file.id)!==file.dataURL);if(!changed.length)return;const db=await openAssets();await new Promise((resolve,reject)=>{const tx=db.transaction('files','readwrite');for(const file of changed)tx.objectStore('files').put(file);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});for(const file of changed)cachedAssets.set(file.id,file.dataURL);}
@@ -21,10 +27,10 @@ function status(){if(model?.conflicts.size){setRecovery(true);report('status','�
 function paint(){
  if(!apiRef||!model)return;
  const foreign=leases.filter(item=>item.clientId!==cloud.clientId||item.owner!==actor),locked=new Set([...foreign.map(item=>item.id),...model.conflicts]);masked=new Map();
- const elements=structuredClone(model.elements).map(element=>{if(!locked.has(element.id))return element;masked.set(element.id,element.locked);return {...element,locked:true};});
+ const elements=model.elements.map(element=>{if(!locked.has(element.id))return element;masked.set(element.id,element.locked);return {...element,locked:true};});
  const collaborators=new Map();for(const item of foreign){if(!collaborators.has(item.clientId))collaborators.set(item.clientId,{username:item.name,selectedElementIds:{}});collaborators.get(item.clientId).selectedElementIds[item.id]=true;}
  const selection=Object.fromEntries(Object.entries(apiRef.getAppState().selectedElementIds||{}).filter(([id])=>!locked.has(id)));
- const next={};if(JSON.stringify(apiRef.getSceneElementsIncludingDeleted())!==JSON.stringify(elements))next.elements=elements;const collaboratorSignature=JSON.stringify([...collaborators]);if(collaboratorSignature!==lastCollaborators){next.collaborators=collaborators;lastCollaborators=collaboratorSignature;}if(JSON.stringify(apiRef.getAppState().selectedElementIds)!==JSON.stringify(selection))next.appState={selectedElementIds:selection};if(!Object.keys(next).length)return;applying=true;try{apiRef.updateScene(next);}finally{applying=false;}
+ const next={};if(JSON.stringify(apiRef.getSceneElementsIncludingDeleted())!==JSON.stringify(elements))next.elements=structuredClone(elements);const collaboratorSignature=JSON.stringify([...collaborators]);if(collaboratorSignature!==lastCollaborators){next.collaborators=collaborators;lastCollaborators=collaboratorSignature;}if(JSON.stringify(apiRef.getAppState().selectedElementIds)!==JSON.stringify(selection))next.appState={selectedElementIds:selection};if(!Object.keys(next).length)return;applying=true;try{apiRef.updateScene(next);}finally{applying=false;}
 }
 async function receive(board,ack){
  if(!model||board.revision<model.remote.revision)return;
@@ -35,8 +41,9 @@ async function receive(board,ack){
  if(model.dirty.size)persist();else{localStorage.removeItem(DRAFT);if(!legacyDraft)localStorage.removeItem(LEGACY);setRecovery(false);}status();if(ack)scheduleLocks();
 }
 const initialScene=(async()=>{
- const board=await cloud.request('/api/board');knownFiles=board.files;leases=board.objectLeases||[];model=new ObjectBoard(normalized(board));
- const loaded=await cloud.loadFiles(board.files);latestFiles=Object.fromEntries(loaded.map(file=>[file.id,file]));
+ const {board,files}=await (cloud.openBoard?.()??cloud.request('/api/board').then(board=>({board,files:cloud.loadFiles(board.files)})));
+ knownFiles=board.files;leases=board.objectLeases||[];model=new ObjectBoard(normalized(board));
+ const loaded=await files;latestFiles=Object.fromEntries(loaded.map(file=>[file.id,file]));
  let draft;try{draft=JSON.parse(localStorage.getItem(DRAFT)||localStorage.getItem(LEGACY)||'null');}catch{}
  if(draft){
   if(draft.version===2&&draft.owner===actor&&draft.baseElements&&draft.baseVersions){model=new ObjectBoard({...board,elements:restoreElements(draft.baseElements,null),versions:draft.baseVersions,revision:draft.revision});model.observe(restoreElements(draft.elements,null));model.receive(normalized(board));latestFiles={...await draftFiles().catch(()=>({})),...latestFiles};}
@@ -74,8 +81,19 @@ function save(){
  }).catch(error=>{persist();setRecovery(true);report('status','未同步：'+error.message);}).finally(()=>{saving=null;if(model?.dirty.size&&!model.conflicts.size&&!retryTimer)status();});return saving;
 }
 async function poll(){
- if(!apiRef||!model||saving||legacyDraft||parent.document.body.dataset.view!=='whiteboard'||parent.document.body.dataset.auth!=='ready')return;
- try{const presence=await cloud.request('/api/board/objects');leases=presence.objectLeases;paint();if(presence.revision!==model.remote.revision)await receive(await cloud.request('/api/board'));}catch{}
+ if(polling||document.hidden||!apiRef||!model||saving||legacyDraft||parent.document.body.dataset.view!=='whiteboard'||parent.document.body.dataset.auth!=='ready')return;
+ polling=true;
+ try{
+  const presence=await cloud.request('/api/board/objects');
+  const next=presence.objectLeases;
+  const changed=next.length!==leases.length||next.some((item,index)=>{
+   const previous=leases[index];
+   return item.id!==previous.id||item.clientId!==previous.clientId||item.owner!==previous.owner||item.name!==previous.name;
+  });
+  leases=next;
+  if(changed)paint();
+  if(presence.revision>model.remote.revision)await receive(await cloud.request('/api/board'));
+ }catch{}finally{polling=false;}
 }
 async function release(){selected=[];lastSelection='';try{await cloud.request('/api/board/objects',{method:'DELETE',body:{clientId:cloud.clientId},keepalive:true});}catch{}}
 async function finish(){if(processingImage){report('status','图片仍在处理中');return false;}await save();if(model?.dirty.size)return false;await release();return true;}
@@ -86,7 +104,7 @@ async function exportDraft(){
 }
 async function viewSharedAfterExport(){await exportDraft();clearTimeout(timer);clearTimeout(retryTimer);await saving;const board=await cloud.request('/api/board');legacyDraft=null;inFlight=null;model.reset(normalized(board));localStorage.removeItem(DRAFT);localStorage.removeItem(LEGACY);setRecovery(false);setBlocked(false);await receive(board);await release();}
 window.addEventListener('beforeunload',event=>{if(model?.dirty.size||processingImage){persist();event.preventDefault();event.returnValue='';}});
-window.addEventListener('pagehide',()=>{persist();storeAssets(latestFiles).catch(()=>{});release();});
+window.addEventListener('pagehide',()=>{saveViewport();persist();storeAssets(latestFiles).catch(()=>{});release();});
 window.addEventListener('online',()=>{save().catch(()=>{});poll();});
 function App(){
  const[api,setApi]=useState(null),[frames,setFrames]=useState([]),[activeTool,setActiveTool]=useState('selection'),[recovery,setDraft]=useState(false),[blocked,block]=useState(false);const frameSignature=useRef('');
@@ -106,7 +124,8 @@ function App(){
    if(appState.isLoading||applying||!model)return;
    setActiveTool(current=>current===appState.activeTool.type?current:appState.activeTool.type);
    const modules=elements.filter(e=>!e.isDeleted&&e.type==='frame').map(e=>({id:e.id,name:e.name?.trim()||''})),signature=JSON.stringify(modules);if(signature!==frameSignature.current){frameSignature.current=signature;setFrames(modules);}
-   try{localStorage.setItem(VIEW,JSON.stringify({appState:{viewBackgroundColor:'#fffefb',scrollX:appState.scrollX,scrollY:appState.scrollY,zoom:appState.zoom,currentItemFontFamily:appState.currentItemFontFamily,currentItemFontSize:appState.currentItemFontSize,currentItemStrokeColor:appState.currentItemStrokeColor,objectsSnapModeEnabled:appState.objectsSnapModeEnabled}}));}catch{}
+   const viewport=JSON.stringify({appState:{viewBackgroundColor:'#fffefb',scrollX:appState.scrollX,scrollY:appState.scrollY,zoom:appState.zoom,currentItemFontFamily:appState.currentItemFontFamily,currentItemFontSize:appState.currentItemFontSize,currentItemStrokeColor:appState.currentItemStrokeColor,objectsSnapModeEnabled:appState.objectsSnapModeEnabled}});
+   if(viewport!==viewportSnapshot){viewportSnapshot=viewport;clearTimeout(viewportTimer);viewportTimer=setTimeout(saveViewport,250);}
    if(blocked||legacyDraft)return;
    selected=[...new Set([...Object.keys(appState.selectedElementIds||{}).filter(id=>appState.selectedElementIds[id]),...(appState.editingTextElement?[appState.editingTextElement.id]:[])])];const selection=selected.slice().sort().join('|');if(selection!==lastSelection){lastSelection=selection;scheduleLocks();}
    if(elements.some(e=>!e.isDeleted&&e.type==='image'&&(!e.fileId||!files[e.fileId]))){processingImage=true;report('status','正在处理图片');return;}

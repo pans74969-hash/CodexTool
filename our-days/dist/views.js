@@ -10,10 +10,7 @@
   if(name==='whiteboard'&&window.Cloud?.user&&document.body.dataset.auth==='ready'){
    const frame=document.getElementById('excalidraw-frame');
    if(!frame.hasAttribute('src')){
-    // The editor fetches its initial board through Cloud in this document.
-    const preload=document.createElement('link');
-    preload.rel='preload';preload.as='fetch';preload.crossOrigin='anonymous';preload.href='/api/board';
-    document.head.append(preload);
+    window.Cloud.prefetchBoard();
     frame.src=frame.dataset.src;
    }
   }

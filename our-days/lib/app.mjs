@@ -13,7 +13,8 @@ import {createBackup} from './backup.mjs';
 import {calendarShell} from './calendar-shell.mjs';
 
 const derive=promisify(scrypt),hash=s=>createHash('sha256').update(s).digest('hex');
-const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
+const day=()=>dateFormat.format(new Date());
 const fail=(status,message,extra={})=>Object.assign(Error(message),{status,extra});
 const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&s>='1900-01-01'&&!isNaN(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
 const validMood=value=>typeof value==='string'&&Object.hasOwn(globalThis.CalendarMoods,value);
@@ -58,19 +59,48 @@ function staticEncoding(acceptEncoding=''){
  return gz>0?'gzip':null;
 }
 
-async function sendStatic(req,res,file,relative){
+const appScripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
+const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js','meeting-sync.js',...appScripts];
+const fileStamp=info=>[info.size,info.mtimeMs,info.ctimeMs].join(':');
+
+async function staticContent(file,index,assetPaths){
  let content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
- if(relative.split(path.sep).join('/')==='index.html'){
-  const assets=['calendar.css','music.css','cloud.css','cloud.js','calendar.js','moods.js','views.js','calendar-rules.js','editor-bridge.js','meeting-sync.js'];
-  const version=hash(Buffer.concat(await Promise.all(assets.map(name=>readFile(path.join(path.dirname(file),name)).catch(()=>Buffer.alloc(0)))))).slice(0,16);
-  let html=calendarShell(content.toString('utf8')).replace('</head>','<meta name="app-version" content="'+version+'"></head>');
+ if(index){
+  const version=hash(Buffer.concat(await Promise.all(assetPaths.map(asset=>readFile(asset).catch(()=>Buffer.alloc(0)))))).slice(0,16);
+  const preloads=appScripts.slice(0,3).map(name=>'<link rel="preload" as="script" href="'+name+'">').join('');
+  let html=calendarShell(content.toString('utf8')).replace('</head>','<meta name="app-version" content="'+version+'">'+preloads+'</head>');
   html=html.replace(/ (src|href)="([^"?]+\.(?:css|js))"/g,(_,attr,url)=>' '+attr+'="'+url+'?v='+version+'"');content=Buffer.from(html);
  }
+ return {content,etag:'"' + hash(content) + '"',encoded:new Map()};
+}
+
+function staticCache(){
+ const entries=new Map(),limit=16*1024*1024;
+ let size=0;
+ return async (file,index)=>{
+  const assetPaths=index?appAssets.map(name=>path.join(path.dirname(file),name)):[];
+  const info=await stat(file).catch(()=>{throw fail(404,'文件不存在');});
+  if(!info.isFile())throw fail(404,'文件不存在');
+  const stamps=await Promise.all(assetPaths.map(asset=>stat(asset).then(fileStamp).catch(()=>'-')));
+  const stamp=[fileStamp(info),...stamps].join('|'),previous=entries.get(file);
+  if(previous){entries.delete(file);if(previous.stamp===stamp){entries.set(file,previous);return previous.value;}size-=previous.size;}
+  const weight=info.size+(index?64*1024:0);
+  const value=staticContent(file,index,assetPaths);
+  if(weight>limit)return value;
+  const entry={stamp,value,size:weight};entries.set(file,entry);size+=weight;
+  while(size>limit){const oldest=entries.keys().next().value;size-=entries.get(oldest).size;entries.delete(oldest);}
+  value.catch(()=>{if(entries.get(file)===entry){entries.delete(file);size-=weight;}});
+  return value;
+ };
+}
+
+async function sendStatic(req,res,file,relative,getStatic){
+ const normalized=relative.split(path.sep).join('/');
+ const {content,etag,encoded:variants}=await getStatic(file,normalized==='index.html');
  const extension=path.extname(file),compressible=textExtensions.has(extension)&&content.length>=1024;
- const etag='"'+hash(content)+'"';
  const headers={
   'Content-Type':extensionTypes[extension]||'application/octet-stream',
-  'Cache-Control':hashedEditorFile.test(relative.split(path.sep).join('/'))?'public, max-age=31536000, immutable':'no-cache',
+  'Cache-Control':hashedEditorFile.test(normalized)?'public, max-age=31536000, immutable':'no-cache',
   ETag:'W/'+etag
  };
  if(compressible)headers.Vary='Accept-Encoding';
@@ -78,7 +108,12 @@ async function sendStatic(req,res,file,relative){
  if(matchingTag){res.writeHead(304,headers);res.end();return;}
 
  const encoding=compressible?staticEncoding(req.headers['accept-encoding']):null;
- const encoded=encoding==='br'?await compressBrotli(content,brotliOptions):encoding==='gzip'?await compressGzip(content):content;
+ if(encoding&&!variants.has(encoding)){
+  const variant=encoding==='br'?compressBrotli(content,brotliOptions):compressGzip(content);
+  variants.set(encoding,variant);
+  variant.catch(()=>variants.delete(encoding));
+ }
+ const encoded=encoding?await variants.get(encoding):content;
  if(encoding)headers['Content-Encoding']=encoding;
  headers['Content-Length']=encoded.length;
  res.writeHead(200,headers);
@@ -102,6 +137,7 @@ function mediaType(data,declared){
 export async function createApp(options={}){
  const dataDir=path.resolve(options.dataDir||process.env.DATA_DIR||fileURLToPath(new URL('../data/',import.meta.url)));
  const publicDir=path.resolve(options.publicDir||fileURLToPath(new URL('../dist/',import.meta.url)));
+ const getStatic=staticCache();
  const publicOrigin=options.publicOrigin??process.env.APP_ORIGIN??'';
  const setupToken=options.setupToken??process.env.SETUP_TOKEN??'';
  const localSetupOnly=options.localSetupOnly??(process.env.LOCAL_SETUP_ONLY==='1');
@@ -124,11 +160,13 @@ export async function createApp(options={}){
  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,created_at INTEGER NOT NULL);`);
  const document=id=>{const row=db.prepare('SELECT * FROM documents WHERE id=?').get(id);return row?{...row,value:JSON.parse(row.value)}:null;};
  function putDocument(id,value,actor='system'){db.prepare(`INSERT INTO documents(id,value,revision,updated_by,updated_at) VALUES(?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value,revision=revision+1,updated_by=excluded.updated_by,updated_at=excluded.updated_at`).run(id,JSON.stringify(value),actor,Date.now());}
+ const revisionQuery=db.prepare('SELECT revision FROM documents WHERE id=?');
+ const boardRevision=()=>revisionQuery.get('board').revision;
  if(!document('board'))putDocument('board',{elements:[],files:{}},'system');
  if(!document('rules'))putDocument('rules',[],'system');
  const configured=()=>!!db.prepare('SELECT 1 FROM users LIMIT 1').get();
  const audit=(actor,action,target)=>db.prepare('INSERT INTO audit(actor,action,target,created_at) VALUES(?,?,?,?)').run(actor,action,target,Date.now());
- const streams=new Map(),attempts=new Map();let hashing=0,backupPending=null;
+ const streams=new Map(),attempts=new Map();let hashing=0,backupPending=null,cachedBoard;
  function notify(kind){for(const [res,session]of streams){if(!db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(session,Date.now())){res.end();streams.delete(res);}else res.write('event: update\ndata: '+JSON.stringify({kind,time:Date.now()})+'\n\n');}}
  function lease(){const row=db.prepare('SELECT l.*,u.id user_id,u.name FROM leases l JOIN sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.id=\'board\' AND l.expires>? AND s.expires>?').get(Date.now(),Date.now());return row;}
  function publicLease(){const row=lease();return row?{owner:row.user_id,name:row.name,expiresAt:row.expires}:null;}
@@ -136,7 +174,7 @@ export async function createApp(options={}){
   const saved=document('moods');
   return {moods:saved?.value??{},moodRevision:saved?.revision??0,moodToday:day()};
  }
- function state(){const mood=moodState();return {realtime:eventsEnabled,people:db.prepare('SELECT id,name FROM users ORDER BY id').all(),meetings:db.prepare('SELECT date,owner AS by,place FROM meetings ORDER BY date').all(),...mood,rules:document('rules').value,music:document('music')?.value||null,boardRevision:document('board').revision,canMigrate:canMigrate(mood.moods),lease:publicLease()};}
+ function state(){const mood=moodState();return {realtime:eventsEnabled,people:db.prepare('SELECT id,name FROM users ORDER BY id').all(),meetings:db.prepare('SELECT date,owner AS by,place FROM meetings ORDER BY date').all(),...mood,rules:document('rules').value,music:document('music')?.value||null,boardRevision:boardRevision(),canMigrate:canMigrate(mood.moods),lease:publicLease()};}
  function canMigrate(moods=document('moods')?.value??{}){return !document('migration')&&!db.prepare('SELECT 1 FROM meetings LIMIT 1').get()&&!Object.keys(moods).length&&!document('board').value.elements.length&&!document('music');}
  function saveMood(date,user,mood){
   db.exec('BEGIN IMMEDIATE');
@@ -151,7 +189,14 @@ export async function createApp(options={}){
   return moodState();
  }
  function objectLeases(){return db.prepare('SELECT l.element_id id,l.client_id clientId,u.id owner,u.name,l.expires expiresAt FROM board_object_leases l JOIN sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.expires>? AND s.expires>?').all(Date.now(),Date.now());}
- function board(){const doc=document('board');return {revision:doc.revision,...doc.value,versions:Object.fromEntries(doc.value.elements.map(element=>[element.id,hash(JSON.stringify(element))])),objectLeases:objectLeases(),lease:publicLease()};}
+ function boardVersions(doc){return cachedBoard?.revision===doc.revision?cachedBoard.versions:Object.fromEntries(doc.value.elements.map(element=>[element.id,hash(JSON.stringify(element))]));}
+ function board(){
+  if(cachedBoard?.revision!==boardRevision()){
+   const doc=document('board');
+   cachedBoard={revision:doc.revision,...doc.value,versions:boardVersions(doc)};
+  }
+  return {...cachedBoard,objectLeases:objectLeases(),lease:publicLease()};
+ }
  function objectClient(value){if(typeof value!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(value))throw fail(400,'客户端标识无效');return value;}
  function objectIds(value){if(!Array.isArray(value)||value.length>10000||value.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(value).size!==value.length)throw fail(400,'对象标识无效');return value;}
  function objectConflicts(ids,auth,clientId){return objectLeases().filter(item=>ids.includes(item.id)&&item.clientId!==clientId||ids.includes(item.id)&&!db.prepare('SELECT 1 FROM board_object_leases WHERE element_id=? AND session_id=?').get(item.id,auth.id));}
@@ -195,9 +240,11 @@ export async function createApp(options={}){
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
   try{
    if(req.url==='/api/health'&&req.method==='GET'){json(res,200,{ok:true});return;}
-   const expected=origin(req),url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=session(req,res,expected.startsWith('https:'));
+   const expected=origin(req),url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=route.startsWith('/api/')?session(req,res,expected.startsWith('https:')):null;
+   const includeState=url.searchParams.get('initial')==='1';
+   const withInitial=value=>includeState&&value.user?{...value,initialState:{...state(),viewer:value.user,csrf:value.csrf}}:value;
    if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
-   if(route==='/api/session'&&method==='GET'){json(res,200,{configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null});return;}
+   if(route==='/api/session'&&method==='GET'){json(res,200,withInitial({configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null}));return;}
    if(['POST','PUT','PATCH','DELETE'].includes(method))authorizeWrite(req,route==='/api/login'||route==='/api/setup'?null:auth,expected);
    if(route==='/api/setup'&&method==='POST'){
     if(configured())throw fail(409,'账号已创建，请登录');
@@ -207,7 +254,7 @@ export async function createApp(options={}){
     if(users[0].name===users[1].name)throw fail(400,'两人的姓名需要不同，用于登录');
     const hashes=await guardedHash(()=>Promise.all(users.map(user=>passwordHash(user.password))));
     db.exec('BEGIN IMMEDIATE');try{if(configured())throw fail(409,'账号已创建');users.forEach((user,i)=>db.prepare('INSERT INTO users(id,name,password_hash) VALUES(?,?,?)').run(user.id,user.name,hashes[i]));audit('me','setup','workspace');db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
-    json(res,201,newSession(res,'me',expected.startsWith('https:')));return;
+    json(res,201,withInitial(newSession(res,'me',expected.startsWith('https:'))));return;
    }
    if(route==='/api/login'&&method==='POST'){
     const input=await body(req,4096),name=typeof input.name==='string'?input.name.trim():'';
@@ -216,7 +263,7 @@ export async function createApp(options={}){
     let rate=attempts.get(key);if(!rate||rate.until<now){rate={count:0,until:now+15*60000};attempts.set(key,rate);}if(++rate.count>10)throw fail(429,'尝试过多，请稍后再试');
     if(typeof input.password!=='string'||input.password.length>128)throw fail(401,'姓名或密码不正确');
     const matched=await guardedHash(()=>verifyPassword(input.password,user?.password_hash||'00000000000000000000000000000000:'+ '00'.repeat(64)));
-    if(!user||!matched)throw fail(401,'姓名或密码不正确');attempts.delete(key);json(res,200,newSession(res,user.id,expected.startsWith('https:')));return;
+    if(!user||!matched)throw fail(401,'姓名或密码不正确');attempts.delete(key);json(res,200,withInitial(newSession(res,user.id,expected.startsWith('https:'))));return;
    }
    if(route.startsWith('/api/')&&!auth)throw fail(401,'请先登录');
    if(route==='/api/logout'&&method==='POST'){db.prepare('DELETE FROM leases WHERE session_id=?').run(auth.id);db.prepare('DELETE FROM sessions WHERE id=?').run(auth.id);res.setHeader('Set-Cookie','our_days_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'+(expected.startsWith('https:')?'; Secure':''));notify('lease');json(res,200,{ok:true});return;}
@@ -226,7 +273,12 @@ export async function createApp(options={}){
     const next=await guardedHash(async()=>{if(!await verifyPassword(input.current,current.password_hash))throw fail(400,'原密码不正确');return passwordHash(input.next);});
     db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(next,auth.user_id);db.prepare('DELETE FROM leases WHERE session_id IN(SELECT id FROM sessions WHERE user_id=?)').run(auth.user_id);db.prepare('DELETE FROM sessions WHERE user_id=?').run(auth.user_id);audit(auth.user_id,'password','account');notify('lease');json(res,200,newSession(res,auth.user_id,expected.startsWith('https:')));return;
    }
-   if(route==='/api/state'&&method==='GET'){json(res,200,{...state(),viewer:{id:auth.user_id,name:auth.name},csrf:auth.csrf});return;}
+   if(route==='/api/state'&&method==='GET'){
+    const payload=JSON.stringify({...state(),viewer:{id:auth.user_id,name:auth.name},csrf:auth.csrf});
+    const etag='W/"'+hash(payload)+'"';
+    if(req.headers['if-none-match']===etag){res.writeHead(304,{ETag:etag});res.end();return;}
+    res.writeHead(200,{'Content-Type':'application/json; charset=utf-8',ETag:etag});res.end(payload);return;
+   }
    if(route==='/api/events'&&method==='GET'){
     if(!eventsEnabled){res.writeHead(204);res.end();return;}
     if([...streams.values()].filter(id=>id===auth.id).length>=4)throw fail(429,'打开的页面过多');
@@ -248,7 +300,7 @@ export async function createApp(options={}){
     json(res,200,{...result,canMigrate:canMigrate(result.moods)});return;
    }
    if(route==='/api/board'&&method==='GET'){json(res,200,board());return;}
-   if(route==='/api/board/objects'&&method==='GET'){json(res,200,{revision:document('board').revision,objectLeases:objectLeases()});return;}
+   if(route==='/api/board/objects'&&method==='GET'){json(res,200,{revision:boardRevision(),objectLeases:objectLeases()});return;}
    if(route==='/api/board/objects'&&['POST','DELETE'].includes(method)){
     const input=await body(req,256*1024),clientId=objectClient(input.clientId);
     if(method==='DELETE'){db.prepare('DELETE FROM board_object_leases WHERE session_id=? AND client_id=?').run(auth.id,clientId);notify('objects');json(res,200,{objectLeases:objectLeases()});return;}
@@ -264,8 +316,9 @@ export async function createApp(options={}){
     const legacy=lease();if(legacy)throw fail(409,legacy.name+'正在使用旧版白板，请刷新旧页面',{board:board()});
     if(!Array.isArray(input.changes)||!input.changes.length)throw fail(400,'没有可同步的对象');
     const ids=objectIds(input.changes.map(element=>element?.id)),retain=objectIds(input.retainIds||[]),current=document('board'),elements=new Map(current.value.elements.map(element=>[element.id,element]));
+    const versions=boardVersions(current);
     const conflicts=objectConflicts([...new Set([...ids,...retain])],auth,clientId);if(conflicts.length)throw fail(409,conflicts[0].name+'正在编辑这个对象',{conflicts,board:board()});
-    const stale=ids.filter(id=>!Object.hasOwn(input.baseVersions||{},id)||(input.baseVersions[id]??null)!==(elements.has(id)?hash(JSON.stringify(elements.get(id))):null));
+    const stale=ids.filter(id=>!Object.hasOwn(input.baseVersions||{},id)||(input.baseVersions[id]??null)!==(Object.hasOwn(versions,id)?versions[id]:null));
     if(stale.length)throw fail(409,'这个对象已有更新，本机草稿已保留',{conflicts:stale.map(id=>({id})),board:board()});
     for(const element of input.changes)elements.set(element.id,element);
     const merged=[...elements.values()];merged.sort((a,b)=>typeof a.index==='string'&&typeof b.index==='string'?(a.index<b.index?-1:a.index>b.index?1:0):0);
@@ -335,7 +388,7 @@ export async function createApp(options={}){
    if(!['GET','HEAD'].includes(method))throw fail(405,'不支持此操作');
    const file=path.resolve(publicDir,'.'+decodeURIComponent(route==='/'?'/index.html':route)),relative=path.relative(publicDir,file);
    if(relative.startsWith('..')||path.isAbsolute(relative))throw fail(403,'路径无效');
-   await sendStatic(req,res,file,relative);
+   await sendStatic(req,res,file,relative,getStatic);
   }catch(error){if(res.headersSent){res.destroy();return;}json(res,error.status||500,{error:error.status?error.message:'服务器暂时无法完成操作',...error.extra});if(!error.status)console.error('Request failed:',error.message);}
  });
  server.requestTimeout=60000;server.headersTimeout=15000;

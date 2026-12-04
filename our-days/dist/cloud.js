@@ -1,7 +1,7 @@
 'use strict';
 (()=>{
  const get=id=>document.getElementById(id),clientId=crypto.randomUUID();
- let user=null,csrf='',shared=null,events=null,started=false,appReady=null,stateSignature='',refreshing=null;
+ let user=null,csrf='',shared=null,events=null,started=false,appReady=null,stateSignature='',refreshing=null,stateTag='',boardPrefetch=null;
  const legacyKeys=['our-little-world.v1','our-days.rules.v1','our-days.excalidraw.v1','our-days.whiteboard.v1'];
  const $new=(tag,attrs={})=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);return node;};
  const auth=$new('section',{id:'auth-screen','aria-label':'登录'});
@@ -19,6 +19,7 @@
   const method=options.method||'GET',headers={...options.headers};if(method!=='GET'&&csrf)headers['X-CSRF-Token']=csrf;
   let body=options.body;if(body&&!(body instanceof Blob)&&!(body instanceof ArrayBuffer)){headers['Content-Type']='application/json';body=JSON.stringify(body);}
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),60000);let response;try{response=await fetch(route,{...options,method,headers,body,signal:controller.signal,credentials:'same-origin'});}finally{clearTimeout(timeout);}
+  if(response.status===304&&options.allowNotModified)return response;
   if(!response.ok){let data;try{data=await response.json();}catch{}const error=Object.assign(Error(data?.error||'连接失败，请重试'),{status:response.status,data});if(response.status===401&&started){get('background-audio')?.pause();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);document.body.dataset.auth='locked';auth.hidden=false;get('auth-form').hidden=false;get('auth-retry').hidden=true;setup=false;get('auth-title').textContent='请重新登录';get('setup-fields').hidden=true;get('login-fields').hidden=false;get('auth-submit').textContent='登录';for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=false;for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=true;}throw error;}
   if(options.raw)return response;return response.json();
  }
@@ -37,7 +38,30 @@
   if(get('migration-local'))get('migration-local').hidden=!value.canMigrate||!hasLocalData();
   if(get('migration-import'))get('migration-import').disabled=!value.canMigrate;
  }
- function refresh(){if(refreshing)return refreshing;const version=meetingSync.version;return refreshing=request('/api/state').then(value=>{if(version===meetingSync.version)updateState(value);}).finally(()=>{refreshing=null;});}
+ function refresh(){
+  if(refreshing)return refreshing;
+  const version=meetingSync.version,token=csrf,headers=stateTag?{'If-None-Match':stateTag}:{};
+  return refreshing=request('/api/state',{raw:true,allowNotModified:true,headers}).then(async response=>{
+   if(response.status===304)return;
+   const value=await response.json();
+   if(version!==meetingSync.version||token!==csrf)return;
+   updateState(value);stateTag=response.headers.get('ETag')||'';
+  }).finally(()=>{refreshing=null;});
+ }
+ function prefetchBoard(){
+  if(!boardPrefetch||boardPrefetch.token!==csrf){
+   const pending={token:csrf,promise:request('/api/board').then(board=>{
+    const files=loadFiles(board.files);files.catch(()=>{});return {board,files};
+   })};
+   boardPrefetch=pending;
+   pending.promise.catch(()=>{if(boardPrefetch===pending)boardPrefetch=null;});
+  }
+ }
+ function openBoard(){
+  const pending=boardPrefetch;boardPrefetch=null;
+  if(pending?.token===csrf)return pending.promise;
+  return request('/api/board').then(board=>({board,files:loadFiles(board.files)}));
+ }
  const blobDataURL=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
  async function localStore(name,store){
   if(indexedDB.databases&&!(await indexedDB.databases()).some(db=>db.name===name))return [];
@@ -56,7 +80,36 @@
  function download(value,name){const url=URL.createObjectURL(new Blob([JSON.stringify(value)],{type:'application/json'})),a=$new('a',{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
  async function upload(blob,name='附件'){return request('/api/assets',{method:'POST',body:blob,headers:{'Content-Type':blob.type||'application/octet-stream','X-File-Name':encodeURIComponent(name)}});}
  async function assetBlob(id){return (await request('/api/assets/'+id,{raw:true})).blob();}
- async function loadFiles(files){const result=[];for(const [id,file]of Object.entries(files)){result.push({id,mimeType:file.mimeType,created:file.created,dataURL:await blobDataURL(await assetBlob(file.assetId))});}return result;}
+ const downloads=new Map(),imageCache=new Map(),imageCacheLimit=16*1024*1024;
+ let imageCacheToken='',imageCacheSize=0;
+ function imageURL(assetId){
+  const token=csrf;
+  if(imageCacheToken!==token){imageCache.clear();downloads.clear();imageCacheToken=token;imageCacheSize=0;}
+  const cached=imageCache.get(assetId);
+  if(cached){imageCache.delete(assetId);imageCache.set(assetId,cached);return cached;}
+  if(downloads.has(assetId))return downloads.get(assetId);
+  const download=assetBlob(assetId).then(blobDataURL).then(url=>{
+   const weight=url.length*2;
+   if(csrf===token&&imageCacheToken===token&&weight<=imageCacheLimit){
+    imageCache.set(assetId,url);imageCacheSize+=weight;
+    while(imageCacheSize>imageCacheLimit){const oldest=imageCache.keys().next().value;imageCacheSize-=imageCache.get(oldest).length*2;imageCache.delete(oldest);}
+   }
+   return url;
+  }).finally(()=>{if(downloads.get(assetId)===download)downloads.delete(assetId);});
+  downloads.set(assetId,download);return download;
+ }
+ async function loadFiles(files){
+  const entries=Object.entries(files),result=new Array(entries.length);
+  let next=0,failed=false;
+  async function downloadImages(){
+   while(!failed&&next<entries.length){
+    const index=next++,[id,file]=entries[index];
+    try{result[index]={id,mimeType:file.mimeType,created:file.created,dataURL:await imageURL(file.assetId)};}catch(error){failed=true;throw error;}
+   }
+  }
+  await Promise.all(Array.from({length:Math.min(3,entries.length)},downloadImages));
+  return result;
+ }
  async function uploadSceneFiles(elements,files,known={}){
   const result={};for(const id of new Set(elements.filter(e=>!e.isDeleted&&e.type==='image').map(e=>e.fileId))){
    if(known[id]){result[id]=known[id];continue;}
@@ -70,7 +123,7 @@
   let music=null;if(value.music?.dataURL){const asset=await upload(await (await fetch(value.music.dataURL)).blob(),value.music.name);music={assetId:asset.assetId,name:value.music.name};}
   const state=await request('/api/migrate',{method:'POST',body:{board:{elements:value.board.elements,files},meetings:value.meetings||[],moods:value.moods,rules:value.rules||[],music,legacy:value.legacy||{}}});updateState(state);window.dispatchEvent(new Event('cloud-board-refresh'));return state;
  }
- window.Cloud={request,clientId,get user(){return user;},get state(){return shared;},refresh,upload,assetBlob,loadFiles,uploadSceneFiles,
+ window.Cloud={request,prefetchBoard,openBoard,clientId,get user(){return user;},get state(){return shared;},refresh,upload,assetBlob,loadFiles,uploadSceneFiles,
   meeting(date,clear){return meetingSync.change(date,clear,user.id);},
   retryMeetings(){return meetingSync.retry();},
   async setMood(date,mood){
@@ -102,9 +155,10 @@
   get('account-logout').onclick=()=>action(async()=>{if(!await finishEditor())throw Error('白板还未同步，请先保存或导出草稿');await request('/api/logout',{method:'POST'});location.reload();},'');
  }
  function finishEditor(){const frame=get('excalidraw-frame');if(!frame.hasAttribute('src'))return Promise.resolve(true);return new Promise(resolve=>{const id=crypto.randomUUID(),timeout=setTimeout(()=>{window.removeEventListener('message',handler);resolve(false);},15000);function handler(event){if(event.origin===location.origin&&event.source===frame.contentWindow&&event.data?.source==='our-days-editor'&&event.data.type==='finished'&&event.data.id===id){clearTimeout(timeout);window.removeEventListener('message',handler);resolve(event.data.ok);}}window.addEventListener('message',handler);frame.contentWindow.postMessage({source:'our-days-cloud',type:'finish',id},location.origin);});}
- async function start(){
+ async function start(initialState){
   const wasStarted=started;
-  updateState(await request('/api/state'));
+  stateTag='';
+  updateState(initialState??await request('/api/state'));
   if(!started){
    started=true;accountUI();updateState(shared);
    const scripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
@@ -120,26 +174,26 @@
   await appReady;
   document.body.dataset.auth='ready';auth.hidden=true;main.inert=false;main.removeAttribute('aria-busy');get('entry-login')?.remove();window.dispatchEvent(new Event('session-ready'));
   get('account-toggle').textContent=user.name;get('account-name').textContent=user.name;if(wasStarted)get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);
-  events?.close();if(shared.realtime!==false){events=new EventSource('/api/events');events.addEventListener('update',event=>{try{const data=JSON.parse(event.data);if(data.kind!=='ping'){refresh().catch(()=>{});if(data.kind==='board')window.dispatchEvent(new Event('cloud-board-refresh'));}}catch{}});}
+  events?.close();if(shared.realtime!==false){events=new EventSource('/api/events');events.addEventListener('update',event=>{try{const data=JSON.parse(event.data);if(data.kind==='board')window.dispatchEvent(new Event('cloud-board-refresh'));if(data.kind!=='ping'&&data.kind!=='objects'&&!document.hidden)refresh().catch(()=>{});}catch{}});}
   if(shared.canMigrate&&hasLocalData()){get('account-feedback').textContent='此浏览器有旧数据，可迁移到共享空间';get('account-toggle').click();}
  }
  async function connect(){
   auth.hidden=true;document.body.dataset.auth='checking';main.inert=false;main.setAttribute('aria-busy','true');
   get('auth-form').hidden=true;get('auth-retry').hidden=true;get('auth-title').textContent='正在恢复登录…';
-  const session=await request('/api/session');connected=true;setup=!session.configured;user=session.user;csrf=session.csrf;
+  const session=await request('/api/session?initial=1');connected=true;setup=!session.configured;user=session.user;csrf=session.csrf;
   get('auth-title').textContent=setup?'创建两人账号':'登录';get('auth-description').textContent=setup?'仅首次设置。密码至少6位。':'';
   get('setup-fields').hidden=!setup;get('login-fields').hidden=setup;get('setup-token-label').hidden=!session.setupTokenRequired;get('auth-submit').textContent=setup?'创建并进入':'登录';
   for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=setup;
   for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=!setup;
   get('setup-token').disabled=!setup||!session.setupTokenRequired;
-  get('auth-form').hidden=!!user||(setup&&session.setupAllowed===false);if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start();else{auth.hidden=true;document.body.dataset.auth='guest';main.removeAttribute('aria-busy');get('board-save-status').textContent='登录后查看白板';if(!get('entry-login')){const login=$new('button',{id:'entry-login',type:'button'});login.textContent=setup?'创建账号':'登录';login.onclick=()=>{auth.hidden=false;document.body.dataset.auth='locked';};get('music-player').before(login);}}
+  get('auth-form').hidden=!!user||(setup&&session.setupAllowed===false);if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start(session.initialState);else{auth.hidden=true;document.body.dataset.auth='guest';main.removeAttribute('aria-busy');get('board-save-status').textContent='登录后查看白板';if(!get('entry-login')){const login=$new('button',{id:'entry-login',type:'button'});login.textContent=setup?'创建账号':'登录';login.onclick=()=>{auth.hidden=false;document.body.dataset.auth='locked';};get('music-player').before(login);}}
 
  }
  get('auth-form').onsubmit=async event=>{
   event.preventDefault();get('auth-error').textContent='';get('auth-submit').disabled=true;
-  try{if(!connected){await connect();return;}const value=setup?await request('/api/setup',{method:'POST',headers:{'X-Setup-Token':get('setup-token').value},body:{me:{name:get('setup-me-name').value,password:get('setup-me-password').value},partner:{name:get('setup-partner-name').value,password:get('setup-partner-password').value}}}):await request('/api/login',{method:'POST',body:{name:get('login-name').value.trim(),password:get('login-password').value}});user=value.user;csrf=value.csrf;get('auth-form').reset();await start();}catch(error){get('auth-error').textContent=error.message;}finally{get('auth-submit').disabled=false;}
+  try{if(!connected){await connect();return;}const value=setup?await request('/api/setup?initial=1',{method:'POST',headers:{'X-Setup-Token':get('setup-token').value},body:{me:{name:get('setup-me-name').value,password:get('setup-me-password').value},partner:{name:get('setup-partner-name').value,password:get('setup-partner-password').value}}}):await request('/api/login?initial=1',{method:'POST',body:{name:get('login-name').value.trim(),password:get('login-password').value}});user=value.user;csrf=value.csrf;get('auth-form').reset();await start(value.initialState);}catch(error){get('auth-error').textContent=error.message;}finally{get('auth-submit').disabled=false;}
  };
- setInterval(()=>{if(user&&document.body.dataset.auth==='ready')refresh().catch(()=>{});},15000);
+ setInterval(()=>{if(!document.hidden&&user&&document.body.dataset.auth==='ready')refresh().catch(()=>{});},15000);
  window.addEventListener('beforeunload',event=>{if(meetingSync.pending.size){event.preventDefault();event.returnValue='';}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)refresh().catch(()=>{});});
  function connectionError(error){auth.hidden=false;document.body.dataset.auth='locked';get('auth-title').textContent='连接失败';get('auth-description').textContent=error.message;get('auth-form').hidden=true;get('auth-retry').hidden=false;}

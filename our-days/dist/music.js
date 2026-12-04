@@ -30,9 +30,14 @@
   catch(error){if(attempt!==request)return;if(error.name==='NotAllowedError'){needsGesture=true;feedback.textContent='点播放开始';}else if(error.name!=='AbortError')feedback.textContent='无法播放，请换一首音乐';}
   render();
  }
+ function scheduleAutoplay(){
+  const scheduled=request;
+  const play=()=>{if(scheduled===request&&preferences.autoplay&&document.body.dataset.auth==='ready')playMusic();};
+  if('requestIdleCallback' in window)window.requestIdleCallback(play,{timeout:1000});else setTimeout(play,250);
+ }
  function useTrack(track){
   ++request;needsGesture=false;audio.pause();const previous=objectURL;
-  objectURL=track.blob?URL.createObjectURL(track.blob):'/api/assets/'+track.assetId;currentAssetId=track.assetId||'';trackName=track.name;audio.src=objectURL;audio.load();if(previous.startsWith('blob:'))URL.revokeObjectURL(previous);render();
+  objectURL=track.blob?URL.createObjectURL(track.blob):'/api/assets/'+track.assetId;currentAssetId=track.assetId||'';trackName=track.name;audio.preload=track.blob?'metadata':'none';audio.src=objectURL;if(track.blob)audio.load();if(previous.startsWith('blob:'))URL.revokeObjectURL(previous);render();
  }
  toggle.addEventListener('click',()=>{if(!objectURL){openPanel();return;}if(audio.paused)playMusic();else{++request;needsGesture=false;audio.pause();}});
  choose.addEventListener('click',()=>{fileInput.value='';fileInput.click();});
@@ -52,5 +57,5 @@
  document.addEventListener('pointerdown',retryAutoplay,{capture:true});document.addEventListener('keydown',retryAutoplay,{capture:true});
  window.addEventListener('cloud-state',event=>{const track=event.detail.music;if(!uploading&&track?.assetId&&track.assetId!==currentAssetId){const playing=!audio.paused;useTrack(track);if(playing)playMusic();}});
  render();
- readTrack().then(track=>{loading=false;if(track?.assetId){useTrack(track);if(preferences.autoplay)playMusic();}render();}).catch(()=>{loading=false;feedback.textContent='音乐读取失败，可重新选择';render();});
+ readTrack().then(track=>{loading=false;if(track?.assetId){useTrack(track);if(preferences.autoplay)scheduleAutoplay();}render();}).catch(()=>{loading=false;feedback.textContent='音乐读取失败，可重新选择';render();});
 })();
