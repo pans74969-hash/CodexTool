@@ -11,6 +11,7 @@ export default function TutorialPractice({mode}){
  const [initial]=useState(()=>({elements:convertToExcalidrawElements([{id:'tour-note',type:'text',x:0,y:0,text:'每月20号谈心日',fontSize:28,fontFamily:2}],{regenerateIds:false}),appState:{viewBackgroundColor:'#fffefb',currentItemFontSize:28,currentItemFontFamily:2,activeTool:{type:'selection'}}}));
  useEffect(()=>{
   if(!api)return;
+  if(mode==='draw'&&api.getAppState().activeTool.type!=='frame')api.setActiveTool({type:'frame'});
   positioned.current=null;
   const move=()=>{
    const note=api.getSceneElements().find(e=>e.id==='tour-note'),state=api.getAppState();
@@ -39,7 +40,7 @@ export default function TutorialPractice({mode}){
    if(frame&&!frame.name){api?.updateScene({elements:elements.map(e=>e.id===frame.id?{...e,name:'谈心记录'}:e)});}
   }
  };
- return <div className="tour-practice" aria-label="引导练习白板"><div className="tour-practice-stage" ref={stage}>
+ return <div className="tour-practice" aria-label="引导练习白板"><div className="tour-practice-stage" data-mode={mode} ref={stage}>
   <Excalidraw excalidrawAPI={setApi} initialData={initial} onChange={change} langCode="zh-CN" theme="light" handleKeyboardGlobally={false} autoFocus={false} detectScroll={true}
    UIOptions={{welcomeScreen:false,tools:{image:false},canvasActions:{loadScene:false,saveToActiveFile:false,export:false,saveAsImage:false,clearCanvas:false,changeViewBackgroundColor:false,toggleTheme:false}}}/>
   <ModuleDirectory api={api} frames={frames} activeTool={tool} readOnly={false} onJump={id=>{
