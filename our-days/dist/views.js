@@ -110,16 +110,29 @@
  }
  const taskStatus=document.createElement('p');taskStatus.id='tour-task-status';taskStatus.setAttribute('role','status');el('tour-description').after(taskStatus);
  const replay=document.createElement('button');replay.type='button';replay.textContent='再放一次';replay.hidden=true;el('tour-next').before(replay);replay.onclick=()=>celebrate();
+ function advancePractice(action){
+  if(!practiceProgress[action])cue('success');
+  practiceProgress[action]=true;
+  if(steps[step].action!==action)return;
+  step++;
+  renderStep({keepEditorFocus:true});
+ }
+ tutorialFrame.addEventListener('load',()=>{
+  tutorialFrame.contentDocument?.addEventListener('click',event=>{
+   if(active&&steps[step].action==='tool'&&event.target.closest('.module-frame-tool'))advancePractice('tool');
+  });
+ });
  window.addEventListener('message',event=>{
   if(!active||event.origin!==location.origin||event.source!==frame.contentWindow||event.data?.source!=='our-days-editor')return;
   if(event.data.type==='tutorial-ready'){frame.contentWindow.postMessage({source:'our-days-cloud',type:'tutorial-mode',mode:steps[step].mode||steps[step].action||'record'},location.origin);return;}
   if(event.data.type==='tutorial-gesture'){cue('click',true);return;}
   if(event.data.type!=='tour-practice-progress')return;
-  if(event.data.action==='ready'){el('board-save-status').textContent='已准备好';document.body.dataset.tourLoading='false';window.dispatchEvent(new Event('tutorial-content-ready'));return;}
+  if(event.data.action==='ready'){el('board-save-status').textContent='已准备好';return;}
   const action=event.data.action;
   if(['tool','draw','jump'].includes(action)){
-   const done=event.data.done===true;if(done&&!practiceProgress[action])cue('success');practiceProgress[action]=done;
-   if(done&&steps[step].action===action&&['tool','jump'].includes(action)){step++;renderStep();}
+   const done=event.data.done===true;
+   if(done&&action!=='draw')advancePractice(action);
+   else{if(done&&!practiceProgress[action])cue('success');practiceProgress[action]=done;}
   }
  });
  document.addEventListener('click',event=>{
@@ -157,12 +170,6 @@
     const buffer=context.createBuffer(1,Math.floor(context.sampleRate*.16),context.sampleRate),samples=buffer.getChannelData(0);
     for(let i=0;i<samples.length;i++)samples[i]=(Math.random()*2-1)*(1-i/samples.length);
     const pop=context.createBufferSource(),filter=context.createBiquadFilter(),popGain=context.createGain();pop.buffer=buffer;filter.type='lowpass';filter.frequency.value=1800;popGain.gain.value=.16;pop.connect(filter);filter.connect(popGain);popGain.connect(context.destination);pop.start();
-    [523.25,659.25,783.99].forEach((frequency,i)=>{
-     const oscillator=context.createOscillator(),gain=context.createGain(),at=context.currentTime+i*.16;
-     oscillator.type='sine';oscillator.frequency.value=frequency;
-     gain.gain.setValueAtTime(0,at);gain.gain.linearRampToValueAtTime(.08,at+.025);gain.gain.exponentialRampToValueAtTime(.0001,at+1.1);
-     oscillator.connect(gain);gain.connect(context.destination);oscillator.start(at);oscillator.stop(at+1.2);
-    });
    }).catch(()=>{});
   }catch{}
  }
@@ -177,8 +184,8 @@
   touring=false;tutorialFrame.hidden=true;tutorialFrame.removeAttribute('src');liveFrame.hidden=false;frame=liveFrame;
   tour.querySelector('.tour-example')?.remove();
   document.querySelector('main').inert=previousInert;document.body.style.overflow=previousOverflow;
+  delete document.body.dataset.tourActive;
   window.dispatchEvent(new CustomEvent('tour-sound-state',{detail:{active:false}}));
-  document.body.dataset.tourLoading='false';window.dispatchEvent(new Event('tutorial-content-ready'));
   show(location.hash.slice(1));
   try{if(activeTourKey)localStorage.setItem(activeTourKey,'seen');}catch{}
   if(returnFocus?.isConnected&&!returnFocus.closest('[hidden]'))returnFocus.focus({preventScroll:true});
@@ -189,13 +196,13 @@
   tourStartedAt=performance.now();el('tour-close').hidden=true;
   practiceProgress={tool:false,draw:false,jump:false,mood:false};
   touring=true;liveFrame.hidden=true;tutorialFrame.hidden=false;frame=tutorialFrame;
-  document.body.dataset.tourLoading='true';
+  document.body.dataset.tourActive='true';
   window.dispatchEvent(new CustomEvent('tour-sound-state',{detail:{active:true}}));
   previousOverflow=document.body.style.overflow;previousInert=document.querySelector('main').inert;
   document.body.style.overflow='hidden';document.querySelector('main').inert=true;
   tour.hidden=false;renderStep();
  }
- function renderStep(){
+ function renderStep({keepEditorFocus=false}={}){
   cancelAnimationFrame(raf);const item=steps[step];startedAt=performance.now();stepReady=false;lastFocus=0;
   clearCelebration();
   if(item.view){show(item.view);history.replaceState(null,'','#'+item.view);}
@@ -209,7 +216,8 @@
   el('tour-progress').textContent=`${step+1} / ${steps.length}`;
   el('tour-back').hidden=step===0;el('tour-next').textContent=step===steps.length-1?'完成':item.dateLink?'去日历看看':'下一步';
   if(item.selector)document.querySelector(typeof item.selector==='function'?item.selector():item.selector)?.scrollIntoView({block:'center',behavior:'instant'});
-  card.focus({preventScroll:true});layoutTour();
+  if(!keepEditorFocus)card.focus({preventScroll:true});
+  layoutTour();
   if(!stepReady)enterAnimation();
  }
  function targetBounds(item){
