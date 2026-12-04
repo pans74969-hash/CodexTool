@@ -24,6 +24,61 @@ function readMeetings(data){
 }
 function nearestMeeting(items,today=localDate()){return items.find(m=>m.date>=today)||items.at(-1);}
 const ownerName=id=>Cloud.state.people?.find(person=>person.id===id)?.name||'未命名账号';
+const moodOptions=$('#mood-options'),clearMood=$('#clear-mood'),moodFeedback=$('#mood-feedback');
+let moodSaving=false;
+for(const [id,label] of Object.entries(CalendarMoods)){
+  const button=document.createElement('button');
+  button.type='button';button.className='mood-option';button.dataset.mood=id;
+  button.append(moodIcon(id),label);button.onclick=()=>chooseMood(id);moodOptions.append(button);
+}
+clearMood.onclick=()=>chooseMood(null);
+
+function moodIcon(mood){
+  const icon=document.createElement('span');
+  icon.className='mood-icon';icon.dataset.mood=mood;icon.setAttribute('aria-hidden','true');
+  return icon;
+}
+function moodsOn(date){
+  const saved=Cloud.state.moods?.[date];
+  return ['me','partner'].filter(owner=>saved?.[owner]).map(owner=>({owner,mood:saved[owner]}));
+}
+function moodDescription({owner,mood}){return ownerName(owner)+'：'+CalendarMoods[mood];}
+function renderMoodPicker(){
+  const {moodToday,moods}=Cloud.state,current=moods?.[moodToday]?.[identity];
+  for(const button of moodOptions.querySelectorAll('button')){
+    button.setAttribute('aria-pressed',String(button.dataset.mood===current));
+    button.disabled=!moodToday||moodSaving;
+  }
+  clearMood.hidden=!current;clearMood.disabled=moodSaving;
+}
+async function chooseMood(mood){
+  const {moodToday,moods}=Cloud.state;
+  if(!moodToday||moodSaving||(moods?.[moodToday]?.[identity]??null)===mood)return;
+  moodSaving=true;moodFeedback.textContent='正在保存…';renderMoodPicker();
+  try{
+    await Cloud.setMood(moodToday,mood);
+    moodFeedback.textContent=mood===null?'已清除今天的心情':'已记下今天的'+CalendarMoods[mood];
+    if(mood!==null)drawSavedMood(moodToday,mood);
+  }catch(error){
+    moodFeedback.textContent=error.message||'心情保存失败，请重试';
+    if(error.status===409)Cloud.refresh().catch(()=>{});
+  }finally{
+    moodSaving=false;renderMoodPicker();
+  }
+}
+function drawSavedMood(date,mood){
+  let dayButton=$(`#calendar-days [data-date="${date}"]`);
+  if(!dayButton&&!isMarking){
+    const savedDate=new Date(date+'T12:00:00');
+    year=savedDate.getFullYear();month=savedDate.getMonth();
+    render();
+    dayButton=$(`#calendar-days [data-date="${date}"]`);
+  }
+  const badge=dayButton?.parentElement.querySelector(`.mood-badge[data-owner="${identity}"] .mood-icon[data-mood="${mood}"]`);
+  if(!badge)return;
+  badge.classList.add('mood-drawing');
+  badge.scrollIntoView({block:'nearest'});
+}
 const RULE_KEY='our-days.rules.v1';
 let savedRules=Cloud.state.rules,ruleTimer;
 
@@ -40,6 +95,7 @@ function renderMeetingSync({pending,failed}={}){
 }
 function render(){
   closeDatePopover();
+  renderMoodPicker();
   const next=nearestMeeting(meetings);meetingDate=next?.date||'';meetingBy=next?.by||'';meetingPlace=next?.place||'';
   $('#today').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
   $('#meeting-label').textContent=meetingDate&&dayDiff(meetingDate,localDate())<0?'上次见面':'下次见面';
@@ -67,6 +123,19 @@ function render(){
     }
     const events=CalendarRules.occurrences(activeRules,date);
     addRuleShapes(number,events,!!entry);
+    const moods=moodsOn(date);
+    if(moods.length){
+      const strip=document.createElement('div');
+      strip.className='day-moods';strip.setAttribute('aria-hidden','true');
+      for(const mood of moods){
+        const mark=document.createElement('span');
+        mark.className='mood-badge';mark.dataset.owner=mood.owner;mark.title=moodDescription(mood);
+        mark.append(moodIcon(mood.mood));strip.append(mark);
+      }
+      strip.onclick=()=>openDatePopover(number,date);
+      number.setAttribute('aria-label',number.getAttribute('aria-label')+'，'+moods.map(moodDescription).join('，'));
+      cell.classList.add('has-moods');cell.append(strip);
+    }
     if(events.length){cell.classList.add('has-events');number.setAttribute('aria-label',number.getAttribute('aria-label')+'，'+events.map(r=>r.title).join('，'));const labels=document.createElement('div');labels.className='day-events';labels.setAttribute('aria-hidden','true');for(const event of events.slice(0,2)){const label=document.createElement('span');label.textContent=({circle:'○',star:'☆',square:'□'}[event.shape||'circle'])+' '+event.title;labels.append(label);}if(events.length>2){const more=document.createElement('small');more.textContent='+'+(events.length-2);labels.append(more);}labels.onclick=()=>openDatePopover(number,date);cell.append(labels);}
     cell.prepend(number);root.append(cell);
   }
@@ -95,6 +164,11 @@ function openDatePopover(button,date){
   selectedDate=date;anchorButton=button;$('#selected-date').textContent=displayDate(date);$('#save-error').textContent='';
   const entry=meetings.find(m=>m.date===date),existing=!!entry,owner=entry?.by||'';$('#set-date').hidden=existing;$('#clear-date').hidden=!existing;
   $('#popover-owner').textContent=existing?(owner?ownerName(owner)+'敲定':'见面日'):('由'+Cloud.user.name+'敲定');
+  const moodList=$('#date-moods');moodList.replaceChildren();
+  for(const mood of moodsOn(date)){
+    const item=document.createElement('li');
+    item.dataset.owner=mood.owner;item.append(moodIcon(mood.mood),moodDescription(mood));moodList.append(item);
+  }
   const eventList=$('#date-events');eventList.replaceChildren();for(const event of CalendarRules.occurrences(activeRules,date)){const item=document.createElement('p');item.textContent=({circle:'○',star:'☆',square:'□'}[event.shape||'circle'])+' '+event.title;eventList.append(item);}
   pop.dataset.owner=existing?owner:identity;
   pop.showPopover();button.setAttribute('aria-expanded','true');

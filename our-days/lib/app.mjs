@@ -8,12 +8,25 @@ import {brotliCompress,constants as zlibConstants,gzip} from 'node:zlib';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import '../dist/calendar-rules.js';
+import '../dist/moods.js';
 import {createBackup} from './backup.mjs';
 
 const derive=promisify(scrypt),hash=s=>createHash('sha256').update(s).digest('hex');
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const fail=(status,message,extra={})=>Object.assign(Error(message),{status,extra});
 const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&s>='1900-01-01'&&!isNaN(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
+const validMood=value=>typeof value==='string'&&Object.hasOwn(globalThis.CalendarMoods,value);
+const isRecord=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+function validateMoods(value){
+ if(!isRecord(value))throw fail(400,'心情记录格式无效');
+ for(const [date,moods] of Object.entries(value)){
+  if(!validDate(date)||!isRecord(moods)||!Object.keys(moods).length)throw fail(400,'心情记录格式无效');
+  for(const [user,mood] of Object.entries(moods)){
+   if(!['me','partner'].includes(user)||!validMood(mood))throw fail(400,'心情记录格式无效');
+  }
+ }
+ return value;
+}
 const json=(res,status,value,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8',...headers});res.end(JSON.stringify(value));};
 async function bytes(req,limit){
  if(Number(req.headers['content-length'])>limit)throw fail(413,'文件或数据过大');
@@ -112,8 +125,24 @@ export async function createApp(options={}){
  function notify(kind){for(const [res,session]of streams){if(!db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(session,Date.now())){res.end();streams.delete(res);}else res.write('event: update\ndata: '+JSON.stringify({kind,time:Date.now()})+'\n\n');}}
  function lease(){const row=db.prepare('SELECT l.*,u.id user_id,u.name FROM leases l JOIN sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.id=\'board\' AND l.expires>? AND s.expires>?').get(Date.now(),Date.now());return row;}
  function publicLease(){const row=lease();return row?{owner:row.user_id,name:row.name,expiresAt:row.expires}:null;}
- function state(){return {realtime:eventsEnabled,people:db.prepare('SELECT id,name FROM users ORDER BY id').all(),meetings:db.prepare('SELECT date,owner AS by,place FROM meetings ORDER BY date').all(),rules:document('rules').value,music:document('music')?.value||null,boardRevision:document('board').revision,canMigrate:canMigrate(),lease:publicLease()};}
- function canMigrate(){return !document('migration')&&!db.prepare('SELECT 1 FROM meetings LIMIT 1').get()&&!document('board').value.elements.length&&!document('music');}
+ function moodState(){
+  const saved=document('moods');
+  return {moods:saved?.value??{},moodRevision:saved?.revision??0,moodToday:day()};
+ }
+ function state(){const mood=moodState();return {realtime:eventsEnabled,people:db.prepare('SELECT id,name FROM users ORDER BY id').all(),meetings:db.prepare('SELECT date,owner AS by,place FROM meetings ORDER BY date').all(),...mood,rules:document('rules').value,music:document('music')?.value||null,boardRevision:document('board').revision,canMigrate:canMigrate(mood.moods),lease:publicLease()};}
+ function canMigrate(moods=document('moods')?.value??{}){return !document('migration')&&!db.prepare('SELECT 1 FROM meetings LIMIT 1').get()&&!Object.keys(moods).length&&!document('board').value.elements.length&&!document('music');}
+ function saveMood(date,user,mood){
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   const moods=document('moods')?.value??{},entries=moods[date]??{};
+   if(mood===null)delete entries[user];else entries[user]=mood;
+   if(Object.keys(entries).length)moods[date]=entries;else delete moods[date];
+   putDocument('moods',moods,user);
+   db.exec('COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  notify('moods');
+  return moodState();
+ }
  function objectLeases(){return db.prepare('SELECT l.element_id id,l.client_id clientId,u.id owner,u.name,l.expires expiresAt FROM board_object_leases l JOIN sessions s ON s.id=l.session_id JOIN users u ON u.id=s.user_id WHERE l.expires>? AND s.expires>?').all(Date.now(),Date.now());}
  function board(){const doc=document('board');return {revision:doc.revision,...doc.value,versions:Object.fromEntries(doc.value.elements.map(element=>[element.id,hash(JSON.stringify(element))])),objectLeases:objectLeases(),lease:publicLease()};}
  function objectClient(value){if(typeof value!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(value))throw fail(400,'客户端标识无效');return value;}
@@ -202,6 +231,15 @@ export async function createApp(options={}){
     if(method==='PUT')db.prepare('INSERT INTO meetings(date,owner,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(date) DO NOTHING').run(date,auth.user_id,auth.user_id,Date.now());else db.prepare('DELETE FROM meetings WHERE date=?').run(date);
     audit(auth.user_id,method==='PUT'?'meeting:set':'meeting:remove',date);notify('meetings');json(res,200,state());return;
    }
+   const moodDate=route.match(/^\/api\/moods\/(\d{4}-\d{2}-\d{2})$/)?.[1];
+   if(moodDate&&['PUT','DELETE'].includes(method)){
+    const mood=method==='PUT'?(await body(req,1024))?.mood:null;
+    if(!validDate(moodDate))throw fail(400,'日期无效');
+    if(method==='PUT'&&!validMood(mood))throw fail(400,'请选择有效的心情');
+    if(moodDate!==day())throw fail(409,'日期已变更，请为今天重新选择心情');
+    const result=saveMood(moodDate,auth.user_id,mood);
+    json(res,200,{...result,canMigrate:canMigrate(result.moods)});return;
+   }
    if(route==='/api/board'&&method==='GET'){json(res,200,board());return;}
    if(route==='/api/board/objects'&&method==='GET'){json(res,200,{revision:document('board').revision,objectLeases:objectLeases()});return;}
    if(route==='/api/board/objects'&&['POST','DELETE'].includes(method)){
@@ -273,11 +311,13 @@ export async function createApp(options={}){
    if(route==='/api/migrate'&&method==='POST'){
     if(!canMigrate())throw fail(409,'共享空间已有内容，迁移已停止，原数据保留');
     const input=await body(req,16*1024*1024),value=validateScene(input.board);if(!Array.isArray(input.meetings)||input.meetings.some(m=>!validDate(m.date)||!['me','partner'].includes(m.by)))throw fail(400,'迁移日期无效');
+    const moods=validateMoods(input.moods===undefined?{}:input.moods);
     if(input.music&&(typeof input.music.assetId!=='string'||!db.prepare('SELECT 1 FROM assets WHERE id=? AND mime LIKE \'audio/%\'').get(input.music.assetId)))throw fail(400,'音乐附件缺失');
     const rules=compileRules(value,Array.isArray(input.rules)?input.rules.filter(r=>r&&validDate(r.startDate)):[]);
     db.exec('BEGIN IMMEDIATE');try{
      if(!canMigrate())throw fail(409,'共享空间已有内容');
      for(const m of input.meetings)db.prepare('INSERT OR IGNORE INTO meetings(date,owner,place,updated_by,updated_at) VALUES(?,?,?,?,?)').run(m.date,m.by,String(m.place||'').slice(0,200),auth.user_id,Date.now());
+     if(Object.keys(moods).length)putDocument('moods',moods,auth.user_id);
      putDocument('board',value,auth.user_id);putDocument('rules',rules,auth.user_id);if(input.music)putDocument('music',{assetId:input.music.assetId,name:String(input.music.name||'音乐').slice(0,200)},auth.user_id);
      putDocument('legacy',input.legacy||{},auth.user_id);putDocument('migration',{at:Date.now(),by:auth.user_id},auth.user_id);audit(auth.user_id,'migration','workspace');db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}notify('board');notify('meetings');notify('music');json(res,200,state());return;

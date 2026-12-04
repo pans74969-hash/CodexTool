@@ -18,7 +18,20 @@
   if(options.raw)return response;return response.json();
  }
  function updateState(value){if(value.meetings&&value.meetings!==shared?.meetings)meetingSync.accept(value.meetings);publishState(value);}
- function publishState(value=shared){if(!value)return;value={...value,meetings:meetingSync.items,meetingSync:meetingSync.status};if(value.viewer){const changed=user?.id!==value.viewer.id||csrf!==value.csrf;user=value.viewer;csrf=value.csrf;if(get('account-toggle')){get('account-toggle').textContent=user.name;get('account-name').textContent=user.name;}if(changed)get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);}shared=value;const signature=JSON.stringify(value);if(signature!==stateSignature){stateSignature=signature;window.dispatchEvent(new CustomEvent('cloud-state',{detail:value}));}if(get('migration-local'))get('migration-local').hidden=!value.canMigrate||!hasLocalData();if(get('migration-import'))get('migration-import').disabled=!value.canMigrate;}
+ function publishState(value=shared){
+  if(!value)return;
+  value={...value,meetings:meetingSync.items,meetingSync:meetingSync.status};
+  if((value.moodRevision??0)<shared?.moodRevision){
+   value.moodRevision=shared.moodRevision;
+   value.moods=shared.moods;
+  }
+  if(shared?.moodToday>value.moodToday)value.moodToday=shared.moodToday;
+  if(value.viewer){const changed=user?.id!==value.viewer.id||csrf!==value.csrf;user=value.viewer;csrf=value.csrf;if(get('account-toggle')){get('account-toggle').textContent=user.name;get('account-name').textContent=user.name;}if(changed)get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);}
+  shared=value;const signature=JSON.stringify(value);
+  if(signature!==stateSignature){stateSignature=signature;window.dispatchEvent(new CustomEvent('cloud-state',{detail:value}));}
+  if(get('migration-local'))get('migration-local').hidden=!value.canMigrate||!hasLocalData();
+  if(get('migration-import'))get('migration-import').disabled=!value.canMigrate;
+ }
  function refresh(){if(refreshing)return refreshing;const version=meetingSync.version;return refreshing=request('/api/state').then(value=>{if(version===meetingSync.version)updateState(value);}).finally(()=>{refreshing=null;});}
  const blobDataURL=blob=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
  async function localStore(name,store){
@@ -50,11 +63,16 @@
   if(value.format!=='our-days-backup'||value.version!==1||!value.board)throw Error('备份文件格式不正确');
   const files=await uploadSceneFiles(value.board.elements,value.imageFiles||{});
   let music=null;if(value.music?.dataURL){const asset=await upload(await (await fetch(value.music.dataURL)).blob(),value.music.name);music={assetId:asset.assetId,name:value.music.name};}
-  const state=await request('/api/migrate',{method:'POST',body:{board:{elements:value.board.elements,files},meetings:value.meetings||[],rules:value.rules||[],music,legacy:value.legacy||{}}});updateState(state);window.dispatchEvent(new Event('cloud-board-refresh'));return state;
+  const state=await request('/api/migrate',{method:'POST',body:{board:{elements:value.board.elements,files},meetings:value.meetings||[],moods:value.moods,rules:value.rules||[],music,legacy:value.legacy||{}}});updateState(state);window.dispatchEvent(new Event('cloud-board-refresh'));return state;
  }
  window.Cloud={request,clientId,get user(){return user;},get state(){return shared;},refresh,upload,assetBlob,loadFiles,uploadSceneFiles,
   meeting(date,clear){return meetingSync.change(date,clear,user.id);},
   retryMeetings(){return meetingSync.retry();},
+  async setMood(date,mood){
+   const session=csrf;
+   const result=await request('/api/moods/'+date,mood===null?{method:'DELETE'}:{method:'PUT',body:{mood}});
+   if(session===csrf)publishState({...shared,...result});
+  },
   async setMusic(track){const asset=await upload(track.blob,track.name),music=await request('/api/music',{method:'PUT',body:{assetId:asset.assetId,name:track.name}});shared.music=music;updateState({...shared});return music;},
   async acquire(){return request('/api/board/lease',{method:'POST',body:{clientId}});},
   async renew(token){return request('/api/board/lease',{method:'POST',body:{clientId},headers:{'X-Edit-Lease':token}});},
@@ -84,7 +102,7 @@
   updateState(await request('/api/state'));
   if(!started){
    started=true;accountUI();updateState(shared);
-   const scripts=['calendar-rules.js','calendar.js','editor-bridge.js','views.js','music.js'];
+   const scripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','views.js','music.js'];
    appReady=Promise.all(scripts.map(file=>new Promise((resolve,reject)=>{
     const script=$new('script');
     // Download together and run in insertion order.

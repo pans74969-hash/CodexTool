@@ -74,11 +74,37 @@ test('two-person server: auth, shared data, leases, migration and verified resto
   const hash=app.db.prepare('SELECT password_hash FROM users WHERE id=\'me\'').get().password_hash;assert(!hash.includes('test-pass'));assert.match(hash,/^[a-f0-9]{32}:[a-f0-9]{128}$/);
   assert.equal((await call('/api/meetings/2026-12-25',{actor:'me',method:'PUT',headers:{'X-CSRF-Token':'bad'}})).status,403);
  });
- await t.test('one-time migration preserves dates, scene, rules and original records',async()=>{
-  const data={board:scene(),meetings:[{date:'2026-12-12',by:'me',place:''}],rules:[{source:'每周三谈心',startDate:'2026-12-01'}],legacy:{notes:['kept']}};
+ await t.test('each account can change and clear only its own mood for today',async()=>{
+  const initial=(await call('/api/state',{actor:'me'})).data;
+  const route='/api/moods/'+initial.moodToday;
+  assert.deepEqual(initial.moods,{});
+  assert.equal((await call(route,{method:'PUT',body:{mood:'happy'}})).status,401);
+  assert.equal((await call(route,{actor:'me',method:'PUT',body:{mood:'__proto__'}})).status,400);
+  assert.equal((await call('/api/moods/2000-01-01',{actor:'me',method:'PUT',body:{mood:'happy'}})).status,409);
+  assert.equal((await call(route,{actor:'me',method:'PUT',body:{mood:'happy'},headers:{'X-CSRF-Token':'bad'}})).status,403);
+
+  const writes=await Promise.all([
+   call(route,{actor:'me',method:'PUT',body:{mood:'scared',by:'partner'}}),
+   call(route,{actor:'partner',method:'PUT',body:{mood:'anxious',by:'me'}})
+  ]);
+  assert(writes.every(result=>result.status===200&&!result.data.canMigrate));
+  const saved=(await call('/api/state',{actor:'partner'})).data;
+  assert.deepEqual(saved.moods[initial.moodToday],{me:'scared',partner:'anxious'});
+  assert(saved.moodRevision>initial.moodRevision);
+  const changed=await call(route,{actor:'me',method:'PUT',body:{mood:'tired'}});
+  assert.deepEqual(changed.data.moods[initial.moodToday],{me:'tired',partner:'anxious'});
+  const removed=await call(route,{actor:'me',method:'DELETE'});
+  assert.deepEqual(removed.data.moods[initial.moodToday],{partner:'anxious'});
+  const cleared=await call(route,{actor:'partner',method:'DELETE'});
+  assert.deepEqual(cleared.data.moods,{});assert.equal(cleared.data.canMigrate,true);
+ });
+ await t.test('one-time migration preserves dates, moods, scene, rules and original records',async()=>{
+  const moods={'2026-12-12':{me:'low',partner:'calm'}};
+  const data={board:scene(),meetings:[{date:'2026-12-12',by:'me',place:''}],moods,rules:[{source:'每周三谈心',startDate:'2026-12-01'}],legacy:{notes:['kept']}};
+  assert.equal((await call('/api/migrate',{actor:'me',method:'POST',body:{...data,moods:{'2026-12-12':{partner:'unknown'}}}})).status,400);
   const first=await call('/api/migrate',{actor:'me',method:'POST',body:data});assert.equal(first.status,200);assert.equal(first.data.rules[0].startDate,'2026-12-01');
   assert.equal((await call('/api/migrate',{actor:'partner',method:'POST',body:data})).status,409);
-  const exp=await call('/api/export',{actor:'partner'});assert.deepEqual(exp.data.legacy,{notes:['kept']});assert.equal(exp.data.board.elements[0].text,'每周三谈心');
+  const exp=await call('/api/export',{actor:'partner'});assert.deepEqual(exp.data.legacy,{notes:['kept']});assert.equal(exp.data.board.elements[0].text,'每周三谈心');assert.deepEqual(exp.data.state.moods,moods);
  });
  await t.test('per-date mutations share data and cannot spoof authors',async()=>{
   const next=await call('/api/meetings/2026-12-25',{actor:'partner',method:'PUT',body:{by:'me'}});assert.equal(next.status,200);assert.equal(next.data.meetings.find(m=>m.date==='2026-12-25').by,'partner');
@@ -108,7 +134,14 @@ test('two-person server: auth, shared data, leases, migration and verified resto
  });
  await t.test('backup and restore verify hashes and preserve shared data, revoke sessions',async()=>{
   const snapshot=await createBackup(app.db,dataDir),destination=path.join(dataDir,'restore-check');await restoreBackup(snapshot,destination);
-  const restored=new DatabaseSync(path.join(destination,'app.sqlite'));try{assert.equal(restored.prepare('SELECT count(*) n FROM users').get().n,2);assert.equal(restored.prepare('SELECT count(*) n FROM sessions').get().n,0);assert.equal(restored.prepare('SELECT count(*) n FROM meetings').get().n,1);}finally{restored.close();}
+  const restored=new DatabaseSync(path.join(destination,'app.sqlite'));
+  try{
+   assert.equal(restored.prepare('SELECT count(*) n FROM users').get().n,2);
+   assert.equal(restored.prepare('SELECT count(*) n FROM sessions').get().n,0);
+   assert.equal(restored.prepare('SELECT count(*) n FROM meetings').get().n,1);
+   const moods=JSON.parse(restored.prepare('SELECT value FROM documents WHERE id=?').get('moods').value);
+   assert.deepEqual(moods['2026-12-12'],{me:'low',partner:'calm'});
+  }finally{restored.close();}
   assert.equal((await readFile(path.join(destination,'assets',asset))).subarray(0,4).toString(),'RIFF');
   await writeFile(path.join(snapshot,'assets',asset),'corrupted');await assert.rejects(()=>restoreBackup(snapshot,path.join(dataDir,'bad-restore')),/校验失败/);
   await assert.rejects(()=>restoreBackup(snapshot,destination));
