@@ -192,12 +192,13 @@ test('public binding requires HTTPS origin and a private bootstrap token',async(
  await assert.rejects(()=>createApp({publicOrigin:'https://example.com',setupToken:'short'}),/SETUP_TOKEN/);
 });
 
-test('mood validation follows the browser catalog after a live asset update',async t=>{
+test('the first-page mood options and validation follow a live catalog update',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-mood-update-'));
  const publicDir=await mkdtemp(path.join(os.tmpdir(),'our-days-mood-public-'));
  const moodFile=path.join(publicDir,'moods.js');
- const initial="globalThis.CalendarMoods=Object.freeze({happy:'开心'});";
+ const initial="globalThis.CalendarMoods=Object.freeze({happy:'开心',scared:'害怕'});";
  await writeFile(moodFile,initial);
+ await writeFile(path.join(publicDir,'index.html'),await readFile(new URL('../dist/index.html',import.meta.url)));
  const app=await createApp({dataDir,publicDir,eventsEnabled:false});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
  const origin='http://127.0.0.1:'+app.server.address().port;
@@ -209,16 +210,24 @@ test('mood validation follows the browser catalog after a live asset update',asy
  headers['X-CSRF-Token']=csrf;
  const save=mood=>fetch(origin+'/api/moods/'+initialState.moodToday,{method:'PUT',headers,body:JSON.stringify({mood})});
  const original=await fetch(origin+'/moods.js');
+ assert.equal(original.headers.get('cdn-cache-control'),'no-store');
  assert.equal(await original.text(),initial);
+ const picker=async()=>{
+  const page=await fetch(origin+'/');
+  assert.equal(page.headers.get('cdn-cache-control'),'no-store');
+  return [...(await page.text()).matchAll(/class="mood-option" data-mood="([^"]+)"/g)].map(match=>match[1]);
+ };
+ assert.deepEqual(await picker(),['happy']);
  assert.equal((await save('happy')).status,200);
  const rejected=await save('shy');
  assert.equal(rejected.status,400);
  assert.equal((await rejected.json()).error,'请选择有效的心情');
- const updated="globalThis.CalendarMoods=Object.freeze({happy:'开心',shy:'害羞'});";
+ const updated="globalThis.CalendarMoods=Object.freeze({happy:'开心',shy:'害羞',scared:'害怕'});";
  await writeFile(moodFile,updated);
  const current=await fetch(origin+'/moods.js',{headers:{'If-None-Match':original.headers.get('etag')}});
  assert.equal(current.status,200);
  assert.equal(await current.text(),updated);
+ assert.deepEqual(await picker(),['happy','shy']);
  const saved=await save('shy');
  assert.equal(saved.status,200);
  assert.deepEqual((await saved.json()).moods[initialState.moodToday],{me:'shy'});

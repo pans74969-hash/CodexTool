@@ -62,13 +62,25 @@ function staticEncoding(acceptEncoding=''){
 const appScripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
 const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js','meeting-sync.js',...appScripts];
 const fileStamp=info=>[info.size,info.mtimeMs,info.ctimeMs].join(':');
+const moodCatalogs=new WeakMap();
+function moodCatalog(asset,filename){
+ if(!moodCatalogs.has(asset)){
+  const context={};
+  runInNewContext(asset.content.toString('utf8'),context,{filename,timeout:100});
+  if(!isRecord(context.CalendarMoods))throw Error('Invalid mood catalog');
+  moodCatalogs.set(asset,context.CalendarMoods);
+ }
+ return moodCatalogs.get(asset);
+}
 
-async function staticContent(file,index,assetPaths){
+async function staticContent(file,index,assetPaths,getStatic){
  let content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
  if(index){
   const version=hash(Buffer.concat(await Promise.all(assetPaths.map(asset=>readFile(asset).catch(()=>Buffer.alloc(0)))))).slice(0,16);
   const preloads=appScripts.slice(0,3).map(name=>'<link rel="preload" as="script" href="'+name+'">').join('');
-  let html=calendarShell(content.toString('utf8')).replace('</head>','<meta name="app-version" content="'+version+'">'+preloads+'</head>');
+  const moodFile=path.join(path.dirname(file),'moods.js');
+  const moods=moodCatalog(await getStatic(moodFile,false),moodFile);
+  let html=calendarShell(content.toString('utf8'),moods).replace('</head>','<meta name="app-version" content="'+version+'">'+preloads+'</head>');
   html=html.replace(/ (src|href)="([^"?]+\.(?:css|js))"/g,(_,attr,url)=>' '+attr+'="'+url+'?v='+version+'"');content=Buffer.from(html);
  }
  return {content,etag:'"' + hash(content) + '"',encoded:new Map()};
@@ -77,7 +89,7 @@ async function staticContent(file,index,assetPaths){
 function staticCache(){
  const entries=new Map(),limit=16*1024*1024;
  let size=0;
- return async (file,index)=>{
+ async function getStatic(file,index){
   const assetPaths=index?appAssets.map(name=>path.join(path.dirname(file),name)):[];
   const info=await stat(file).catch(()=>{throw fail(404,'文件不存在');});
   if(!info.isFile())throw fail(404,'文件不存在');
@@ -85,13 +97,14 @@ function staticCache(){
   const stamp=[fileStamp(info),...stamps].join('|'),previous=entries.get(file);
   if(previous){entries.delete(file);if(previous.stamp===stamp){entries.set(file,previous);return previous.value;}size-=previous.size;}
   const weight=info.size+(index?64*1024:0);
-  const value=staticContent(file,index,assetPaths);
+  const value=staticContent(file,index,assetPaths,getStatic);
   if(weight>limit)return value;
   const entry={stamp,value,size:weight};entries.set(file,entry);size+=weight;
   while(size>limit){const oldest=entries.keys().next().value;size-=entries.get(oldest).size;entries.delete(oldest);}
   value.catch(()=>{if(entries.get(file)===entry){entries.delete(file);size-=weight;}});
   return value;
- };
+ }
+ return getStatic;
 }
 
 async function sendStatic(req,res,file,relative,getStatic){
@@ -103,6 +116,7 @@ async function sendStatic(req,res,file,relative,getStatic){
   'Cache-Control':hashedEditorFile.test(normalized)?'public, max-age=31536000, immutable':'no-cache',
   ETag:'W/'+etag
  };
+ if(normalized==='index.html'||normalized==='moods.js')headers['CDN-Cache-Control']='no-store';
  if(compressible)headers.Vary='Accept-Encoding';
  const matchingTag=req.headers['if-none-match']?.split(',').some(tag=>['*',etag,'W/'+etag].includes(tag.trim()));
  if(matchingTag){res.writeHead(304,headers);res.end();return;}
@@ -170,19 +184,7 @@ export async function createApp(options={}){
  const publicDir=path.resolve(options.publicDir||fileURLToPath(new URL('../dist/',import.meta.url)));
  const getStatic=staticCache();
  const moodFile=path.join(publicDir,'moods.js');
- let moodAsset,moodCatalog;
- async function loadMoodCatalog(){
-  const asset=await getStatic(moodFile,false);
-  if(asset!==moodAsset){
-   // Validate against the same version of the local script that the browser receives.
-   const context={};
-   runInNewContext(asset.content.toString('utf8'),context,{filename:moodFile,timeout:100});
-   if(!isRecord(context.CalendarMoods))throw Error('Invalid mood catalog');
-   moodCatalog=context.CalendarMoods;
-   moodAsset=asset;
-  }
-  return moodCatalog;
- }
+ const loadMoodCatalog=async()=>moodCatalog(await getStatic(moodFile,false),moodFile);
  const publicOrigin=options.publicOrigin??process.env.APP_ORIGIN??'';
  const setupToken=options.setupToken??process.env.SETUP_TOKEN??'';
  const localSetupOnly=options.localSetupOnly??(process.env.LOCAL_SETUP_ONLY==='1');
