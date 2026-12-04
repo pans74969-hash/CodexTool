@@ -124,7 +124,7 @@ function staticCache(){
  return getStatic;
 }
 
-async function sendStatic(req,res,file,relative,getStatic){
+async function sendStatic(req,res,file,relative,getStatic,probe){
  const normalized=relative.split(path.sep).join('/');
  const template=normalized==='index.html'?'calendar':normalized==='editor.html'?'editor':normalized==='tutorial.html'?'tutorial':undefined;
  const {content,etag,encoded:variants}=await getStatic(file,template);
@@ -137,7 +137,7 @@ async function sendStatic(req,res,file,relative,getStatic){
  if(template||normalized==='moods.js'||normalized==='editor/editor.js')headers['CDN-Cache-Control']='no-store';
  if(compressible)headers.Vary='Accept-Encoding';
  const matchingTag=req.headers['if-none-match']?.split(',').some(tag=>['*',etag,'W/'+etag].includes(tag.trim()));
- if(matchingTag){res.writeHead(304,headers);res.end();return;}
+ if(matchingTag&&!probe){res.writeHead(304,headers);res.end();return;}
 
  const encoding=compressible?staticEncoding(req.headers['accept-encoding']):null;
  if(encoding&&!variants.has(encoding)){
@@ -148,6 +148,7 @@ async function sendStatic(req,res,file,relative,getStatic){
  const encoded=encoding?await variants.get(encoding):content;
  if(encoding)headers['Content-Encoding']=encoding;
  headers['Content-Length']=encoded.length;
+ if(probe)Object.assign(headers,probe());
  res.writeHead(200,headers);
  res.end(req.method==='HEAD'?undefined:encoded);
 }
@@ -365,7 +366,29 @@ export async function createApp(options={}){
  }catch(error){db.exec('ROLLBACK');db.close();throw error;}
  async function automaticBackup(){if(!configured()||backupPending)return;const last=document('last-backup')?.value;if(last===day())return;backupPending=createBackup(db,dataDir).then(()=>putDocument('last-backup',day())).catch(error=>console.error('Backup failed:',error.message)).finally(()=>{backupPending=null;});await backupPending;}
 
+ let timingLogMinute,timingLogCount=0;
+ function originTiming(req,res,url,started){
+  if(started===null||!['GET','HEAD'].includes(req.method))return;
+  const route=url.pathname,id=url.searchParams.get('diag');
+  if(!/^[a-f0-9]{12,32}$/.test(id)||!['/','/api/health','/editor.html','/editor/editor.js'].includes(route)&&!/^\/editor\/chunks\/chunk-[A-Z0-9]{8}\.js$/.test(route))return;
+  return ()=>{
+   const headersMs=performance.now()-started;
+   const minute=Math.floor(Date.now()/60000);
+   if(minute!==timingLogMinute){timingLogMinute=minute;timingLogCount=0;}
+   if(timingLogCount<12){
+    timingLogCount++;
+    const ray=String(req.headers['cf-ray']||'');
+    res.once('finish',()=>console.info('Origin timing',JSON.stringify({
+     id,route,status:res.statusCode,headersMs:Number(headersMs.toFixed(2)),
+     finishMs:Number((performance.now()-started).toFixed(2)),
+     cfRay:/^[a-f0-9]{16}(?:-[A-Z]{3})?$/.test(ray)?ray:undefined
+    })));
+   }
+   return {'Server-Timing':'our-days-node;dur='+headersMs.toFixed(2),'X-Our-Days-Diagnostic':id,'Cache-Control':'no-store','CDN-Cache-Control':'no-store'};
+  };
+ }
  const server=http.createServer(async(req,res)=>{
+  const timingStarted=req.url?.includes('diag=')?performance.now():null;
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','SAMEORIGIN');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
   try{
@@ -378,10 +401,12 @@ export async function createApp(options={}){
     if(target.origin!==expected)throw fail(403,'访问来源不匹配');
     res.writeHead(308,{Location:target.href,'Cache-Control':'no-store'});res.end();return;
    }
-   const url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=route.startsWith('/api/')?session(req,res,expected.startsWith('https:')):null;
+   const url=new URL(req.url,expected),route=url.pathname,method=req.method;
+   const probe=timingStarted===null?undefined:originTiming(req,res,url,timingStarted);
+   if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true},probe?.());return;}
+   const auth=route.startsWith('/api/')?session(req,res,expected.startsWith('https:')):null;
    const includeState=url.searchParams.get('initial')==='1';
    const withInitial=value=>includeState&&value.user?{...value,initialState:viewerState(value.user,value.csrf)}:value;
-   if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
    if(route==='/api/session'&&method==='GET'){json(res,200,withInitial({configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null}));return;}
    if(route==='/api/login-proof'&&method==='GET'){
     if(req.headers['sec-fetch-site']==='cross-site')throw fail(403,'请求来源无效');
@@ -543,7 +568,7 @@ export async function createApp(options={}){
    if(!['GET','HEAD'].includes(method))throw fail(405,'不支持此操作');
    const file=path.resolve(publicDir,'.'+decodeURIComponent(route==='/'?'/index.html':route)),relative=path.relative(publicDir,file);
    if(relative.startsWith('..')||path.isAbsolute(relative))throw fail(403,'路径无效');
-   await sendStatic(req,res,file,relative,getStatic);
+   await sendStatic(req,res,file,relative,getStatic,probe);
   }catch(error){
    if(/^\/api\/(login|login-proof)(\?|$)/.test(req.url)){
     const source=value=>{try{return new URL(value).origin;}catch{return value===undefined?'missing':value==='null'?'null':'invalid';}};

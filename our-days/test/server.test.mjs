@@ -374,6 +374,52 @@ test('static board resources compress and revalidate without caching private API
  assert.equal(attachment.status,401);assert.equal(attachment.headers['cache-control'],'no-store');
 });
 
+test('origin diagnostics are opt-in, uncached and omit private request data',async t=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-origin-diagnostic-'));
+ const app=await createApp({dataDir,publicOrigin:'https://pair.example',setupToken:'test-token-'.repeat(4)});
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
+ const origin='http://127.0.0.1:'+app.server.address().port;
+ const log=t.mock.method(console,'info',()=>{});
+ const health=await fetch(origin+'/api/health');
+ assert.equal(health.headers.get('server-timing'),null);
+ assert.deepEqual(await health.json(),{ok:true});
+ const editor=await fetch(origin+'/editor.html');
+ const editorHtml=await editor.text(),etag=editor.headers.get('etag');
+ assert.equal(editor.headers.get('server-timing'),null);
+ const id='a17cb42f8e192b',ray='a64bc17f7a61d4d1-AMS';
+ const probe=await new Promise((resolve,reject)=>{
+  const request=httpRequest(origin+'/editor.html?diag='+id+'&other=private-query',{headers:{
+   Host:'pair.example','If-None-Match':etag,'CF-Ray':ray,Cookie:'our_days_session=private-cookie'
+  }},res=>{
+   let body='';res.setEncoding('utf8');
+   res.on('data',chunk=>{body+=chunk;});
+   res.on('end',()=>resolve({status:res.statusCode,headers:new Headers(res.headers),body}));
+   res.on('error',reject);
+  });
+  request.on('error',reject);request.end();
+ });
+ assert.equal(probe.status,200);
+ assert.equal(probe.headers.get('x-our-days-diagnostic'),id);
+ assert.equal(probe.headers.get('cache-control'),'no-store');
+ assert.equal(probe.headers.get('cdn-cache-control'),'no-store');
+ assert.match(probe.headers.get('server-timing'),/^our-days-node;dur=\d+\.\d{2}$/);
+ assert.equal(probe.body,editorHtml);
+ const healthProbe=await fetch(origin+'/api/health?diag=ab1234dc5678');
+ assert.match(healthProbe.headers.get('server-timing'),/^our-days-node;dur=\d+\.\d{2}$/);
+ assert.deepEqual(await healthProbe.json(),{ok:true});
+ const session=await fetch(origin+'/api/session?diag='+id);
+ assert.equal(session.headers.get('server-timing'),null);
+ assert.equal(log.mock.callCount(),2);
+ const [message,serialized]=log.mock.calls[0].arguments;
+ assert.equal(message,'Origin timing');
+ const entry=JSON.parse(serialized);
+ assert.deepEqual(Object.keys(entry).sort(),['cfRay','finishMs','headersMs','id','route','status']);
+ assert.equal(entry.id,id);
+ assert.equal(entry.route,'/editor.html');
+ assert.equal(entry.cfRay,ray);
+ assert.ok(entry.finishMs>=entry.headersMs);
+});
+
 test('production setup checks the bootstrap secret and issues Secure cookies',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-public-test-')),secret='test-bootstrap-secret-'.repeat(3);
  const app=await createApp({dataDir,publicOrigin:'https://pair.example',setupToken:secret});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
