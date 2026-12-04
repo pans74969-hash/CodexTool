@@ -17,6 +17,48 @@ function relativeDate(date,today=localDate()){
 let identity=Cloud.user.id;
 const ownerName=id=>Cloud.state.people?.find(person=>person.id===id)?.name||'未命名账号';
 const moodOptions=$('#mood-options'),clearMood=$('#clear-mood'),moodFeedback=$('#mood-feedback');
+const calendarSounds={
+  mood:{duration:.16,frequency:1650,end:1050,volume:.17},
+  date:{duration:.24,frequency:970,end:1410,volume:.15},
+  erase:{duration:.19,frequency:1130,end:540,volume:.17}
+};
+let calendarAudio,calendarNoise,calendarSource,calendarSoundVersion=0;
+function playCalendarSound(kind){
+  if($('#view-calendar').hidden||document.hidden||document.body.dataset.auth!=='ready'||document.body.dataset.tourActive==='true')return;
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)return;
+  const version=++calendarSoundVersion;
+  try{
+    const context=calendarAudio??=new Audio();
+    function play(){
+      if(version!==calendarSoundVersion||context.state!=='running'||$('#view-calendar').hidden||document.hidden||document.body.dataset.tourActive==='true')return;
+      if(!calendarNoise){
+        calendarNoise=context.createBuffer(1,Math.ceil(context.sampleRate*.24),context.sampleRate);
+        const samples=calendarNoise.getChannelData(0);
+        for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
+      }
+      const {duration,frequency,end,volume}=calendarSounds[kind];
+      const source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();
+      source.buffer=calendarNoise;
+      const start=context.currentTime;
+      filter.type='bandpass';filter.Q.value=.75;
+      filter.frequency.setValueAtTime(frequency,start);
+      filter.frequency.exponentialRampToValueAtTime(end,start+duration);
+      gain.gain.setValueAtTime(0,start);
+      gain.gain.linearRampToValueAtTime(volume,start+.025);
+      gain.gain.linearRampToValueAtTime(volume*.35,start+duration*.53);
+      gain.gain.linearRampToValueAtTime(volume*.62,start+duration*.68);
+      gain.gain.linearRampToValueAtTime(0,start+duration);
+      source.connect(filter);filter.connect(gain);gain.connect(context.destination);
+      calendarSource?.stop();
+      calendarSource=source;
+      source.onended=()=>{source.disconnect();filter.disconnect();gain.disconnect();if(calendarSource===source)calendarSource=null;};
+      source.start(start,0,duration);
+    }
+    if(context.state==='running')play();
+    else context.resume().then(play).catch(()=>{});
+  }catch{} // Audio is optional on browsers that block it.
+}
 const pendingMoods=new Map();
 let moodQueue=Promise.resolve();
 moodOptions.replaceChildren();
@@ -58,6 +100,7 @@ function chooseMood(mood){
   moodFeedback.textContent='正在同步…';
   render();
   if(mood!==null)drawMood(date,mood);
+  playCalendarSound(mood===null?'erase':'mood');
   moodQueue=moodQueue.then(async()=>{
     if(pendingMoods.get(date)!==op)return;
     if(Cloud.user?.id!==op.owner){pendingMoods.delete(date);return;}
@@ -199,9 +242,19 @@ function render(){
   }
   if(monthChanged){root.replaceChildren(fragment);replayCalendarMarks();}
 }
+function visibleDateMarks(){
+  const marks=new Set();
+  for(const [date,rules] of gridEvents){
+    for(const rule of rules)marks.add(JSON.stringify([date,rule.title,rule.shape]));
+  }
+  return marks;
+}
+let lastCalendarMarks;
 function changeMonth(direction,toToday=false){
   const d=toToday?new Date():new Date(year,month+direction,1);
+  const changed=year!==d.getFullYear()||month!==d.getMonth();
   year=d.getFullYear();month=d.getMonth();render();
+  if(changed&&visibleDateMarks().size)playCalendarSound('date');
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   monthTransition?.cancel();
   monthTransition=$('#calendar-days').animate([{opacity:.35,transform:'translateX('+(direction*10)+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:180,easing:'cubic-bezier(.2,.7,.3,1)'});
@@ -211,8 +264,18 @@ $('#next-month').onclick=()=>changeMonth(1);
 $('#calendar-today').onclick=()=>changeMonth(0,true);
 window.addEventListener('cloud-state',e=>{activeRules=e.detail.rules;identity=Cloud.user.id;showRuleFeedback();render();});
 window.addEventListener('view-change',event=>{
-  if(event.detail!=='calendar')stopCalendarDrawing();
-  else if(document.body.dataset.view!=='calendar')replayCalendarMarks();
+  if(event.detail!=='calendar'){
+    if(document.body.dataset.view==='calendar')lastCalendarMarks=visibleDateMarks();
+    ++calendarSoundVersion;
+    calendarSource?.stop();
+    stopCalendarDrawing();
+  }else if(document.body.dataset.view!=='calendar'){
+    replayCalendarMarks();
+    const marks=visibleDateMarks();
+    if(lastCalendarMarks&&[...lastCalendarMarks].some(mark=>!marks.has(mark)))playCalendarSound('erase');
+    else if(marks.size)playCalendarSound('date');
+    lastCalendarMarks=null;
+  }
 });
 window.addEventListener('pageshow',event=>{if(event.persisted)replayCalendarMarks();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)render();});
