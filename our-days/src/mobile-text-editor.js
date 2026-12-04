@@ -77,16 +77,13 @@ export function keepTextEditorAboveKeyboard(api){
   const area=[editing.id,...[left,top,right,bottom].map(Math.round)].join('|');
   const first=focusArea!==area;
   const point=sceneCoordsToViewportCoords({sceneX:element.x,sceneY:element.y},state);
-  const minX=left+16,minY=top+4,maxX=right-16,maxWidth=maxX-minX;
-  const value=editor.value,textWidth=value?element.width:0,zoom=state.zoom.value;
-  const runOffEdge=!camera&&(point.x<minX-4||point.x+Math.min(maxWidth,textWidth*zoom)>maxX+4);
-  if(follow&&(first||runOffEdge)){
+  const minX=left+16,minY=top+14,maxX=right-16;
+  const value=editor.value,zoom=state.zoom.value;
+  const movedOffAnchor=!camera&&(Math.abs(point.x-minX)>4||Math.abs(point.y-minY)>4);
+  if(follow&&(first||movedOffAnchor)){
    focusArea=area;
-   const nextZoom=first?Math.max(.25,Math.min(1.45,30/element.fontSize,maxWidth/Math.max(1,textWidth))):zoom;
-   const width=Math.min(maxWidth,textWidth*nextZoom);
-   const lineHeight=element.fontSize*nextZoom*element.lineHeight;
-   const height=Math.min(Math.max(lineHeight,bottom-minY),Math.max(lineHeight,element.height*nextZoom));
-   camera={start:time,from:point,zoom,nextZoom,x:(minX+maxX-width)/2,y:(minY+Math.max(minY,bottom-height))/2};
+   const nextZoom=first?Math.max(.15,Math.min(1.1,18/element.fontSize)):zoom;
+   camera={start:time,from:point,zoom,nextZoom,x:minX,y:minY};
   }
   if(camera&&follow){
    const progress=reducedMotion.matches?1:Math.min(1,(time-camera.start)/280);

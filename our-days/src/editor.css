@@ -8,17 +8,6 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
 .excalidraw{--color-primary:#6965db;--color-primary-darker:#5753c7;--color-primary-darkest:#4a47ae;--color-primary-light:#ecebff}
 .excalidraw .library-button,.excalidraw .main-menu-trigger,.excalidraw .help-icon,.excalidraw .App-toolbar__extra-tools-trigger{display:none!important}
 .excalidraw .App-menu_top .HintViewer{display:none}
-.excalidraw .excalidraw-textEditorContainer::before{
- content:'';
- position:absolute;
- inset:0;
- z-index:48;
- background:#24203530;
- opacity:0;
- pointer-events:none;
- transition:opacity 200ms ease;
-}
-#root.mobile-text-active .excalidraw-textEditorContainer::before{opacity:1}
 #root.mobile-text-active .excalidraw .HintViewer{display:none}
 #root :is(.App-menu_top,.App-toolbar,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){
  transition:opacity 190ms ease,translate 220ms ease,visibility 0s;
@@ -119,8 +108,7 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
 @keyframes mobile-text-caret{0%,86%,100%{opacity:1}70%{opacity:0}}
 @media(prefers-reduced-motion:reduce){
  .mobile-keyboard-caret{animation:none}
- #root :is(.App-menu_top,.App-toolbar,.mobile-misc-tools-container,.App-bottom-bar,.module-tools),
- .excalidraw .excalidraw-textEditorContainer::before{transition:none!important}
+ #root :is(.App-menu_top,.App-toolbar,.mobile-misc-tools-container,.App-bottom-bar,.module-tools){transition:none!important}
 }
 
 .excalidraw .sidebar-trigger__label-element:has(input[aria-label="素材库"]){display:none}
