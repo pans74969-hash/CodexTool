@@ -237,3 +237,20 @@ test('public trial keeps setup local, preserves CSRF and uses secure public cook
  assert.equal((await send('/api/meetings/2026-12-12',{...publicHeaders,Origin:localOrigin},'PUT')).status,403);
  assert.equal((await send('/api/meetings/2026-12-12',publicHeaders,'PUT')).status,200);
 });
+test('persistent sessions renew without changing identity or CSRF, survive restart, and expire correctly',async()=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-session-'));
+ let app=await createApp({dataDir});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ let origin='http://127.0.0.1:'+app.server.address().port;
+ try{
+  const setup=await fetch(origin+'/api/setup',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({me:{name:'甲',password:'abc123'},partner:{name:'乙',password:'def456'}})});
+  const cookie=setup.headers.get('set-cookie').split(';')[0],session=await setup.json();assert.match(setup.headers.get('set-cookie'),/Max-Age=7776000/);
+  app.db.prepare('UPDATE sessions SET expires=?').run(Date.now()+86400000);
+  const renewed=await fetch(origin+'/api/session',{headers:{Cookie:cookie}}),value=await renewed.json();assert.equal(value.user.id,'me');assert.equal(value.csrf,session.csrf);assert.match(renewed.headers.get('set-cookie'),/Max-Age=7776000/);
+  assert(app.db.prepare('SELECT expires FROM sessions').get().expires>Date.now()+89*86400000);
+  await app.close();app=await createApp({dataDir});await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));origin='http://127.0.0.1:'+app.server.address().port;
+  assert.equal((await fetch(origin+'/api/state',{headers:{Cookie:cookie}})).status,200);
+  app.db.prepare('UPDATE sessions SET expires=?').run(Date.now()-1);
+  const expired=await fetch(origin+'/api/session',{headers:{Cookie:cookie}});assert.equal((await expired.json()).user,null);assert.equal(expired.headers.get('set-cookie'),null);
+  assert.equal((await fetch(origin+'/api/state',{headers:{Cookie:cookie}})).status,401);
+ }finally{await app.close();}
+});

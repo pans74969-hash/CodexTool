@@ -58,7 +58,7 @@
 }
 @media(prefers-reduced-motion:reduce){.day>button{transition:none}}
 
-#meeting-sync-status{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border-radius:7px;background:#f1f0ff;color:#584c77;font-size:13px;line-height:1.5}
+#meeting-sync-status{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:10;display:flex;align-items:center;justify-content:space-between;gap:10px;width:max-content;max-width:calc(100vw - 32px);margin:0;padding:8px 12px;border:1px solid #e5e1f2;border-radius:8px;background:#f1f0ff;color:#584c77;box-shadow:0 3px 14px #29213f12;font-size:13px;line-height:1.5}
 #meeting-sync-status[data-failed=true]{background:#fff1f2;color:#873b50}
 #meeting-sync-status[hidden]{display:none}
 #meeting-sync-retry{flex:none;min-height:34px;border:1px solid #e9c4cf;border-radius:6px;padding:4px 11px;background:#fff;color:inherit;font:inherit;cursor:pointer}
@@ -124,3 +124,9 @@
   100%{mask-size:100% 34%,100% 34%,100% 34%}
  }
 }
+
+/* Sync feedback and acknowledgements must not move the calendar. */
+.meeting-summary{min-height:70px}
+.meeting-summary #meeting-detail{min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#calendar-days{overflow-anchor:none}
+@media(max-width:720px){.meeting-summary{grid-template-rows:40px 20px;min-height:86px}}

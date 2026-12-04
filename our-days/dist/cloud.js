@@ -5,8 +5,13 @@
  const legacyKeys=['our-little-world.v1','our-days.rules.v1','our-days.excalidraw.v1','our-days.whiteboard.v1'];
  const $new=(tag,attrs={})=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);return node;};
  const auth=$new('section',{id:'auth-screen','aria-label':'登录'});
- auth.innerHTML='<div class="auth-card"><h1 id="auth-title">正在连接</h1><p id="auth-description"></p><form id="auth-form"><div id="login-fields"><label>姓名<input id="login-name" name="username" type="text" autocomplete="username" maxlength="30" required></label><label>密码<input id="login-password" name="password" type="password" required autocomplete="current-password" maxlength="128"></label></div><div id="setup-fields" hidden><label>第一位姓名<input id="setup-me-name" maxlength="30" required></label><label>第一位密码<input id="setup-me-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label>第二位姓名<input id="setup-partner-name" maxlength="30" required></label><label>第二位密码<input id="setup-partner-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label id="setup-token-label" hidden>初始化口令<input id="setup-token" type="password" autocomplete="off"></label></div><p id="auth-error" role="alert"></p><button id="auth-submit" type="submit">重试连接</button></form></div>';
+ auth.innerHTML='<div class="auth-card"><h1 id="auth-title">正在连接</h1><p id="auth-description"></p><form id="auth-form" hidden><div id="login-fields"><label>姓名<input id="login-name" name="username" type="text" autocomplete="username" maxlength="30" required></label><label>密码<input id="login-password" name="password" type="password" required autocomplete="current-password" maxlength="128"></label></div><div id="setup-fields" hidden><label>第一位姓名<input id="setup-me-name" maxlength="30" required></label><label>第一位密码<input id="setup-me-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label>第二位姓名<input id="setup-partner-name" maxlength="30" required></label><label>第二位密码<input id="setup-partner-password" type="password" autocomplete="new-password" minlength="6" maxlength="128"></label><label id="setup-token-label" hidden>初始化口令<input id="setup-token" type="password" autocomplete="off"></label></div><p id="auth-error" role="alert"></p><button id="auth-submit" type="submit">重试连接</button></form><button id="auth-retry" type="button" hidden>重试连接</button></div>';
+ auth.hidden=true;
  document.body.append(auth);
+ const main=document.querySelector('main');main.inert=false;
+ const openingView=location.hash==='#whiteboard'?'whiteboard':'calendar';document.body.dataset.view=openingView;
+ for(const name of ['calendar','whiteboard']){get('view-'+name).hidden=name!==openingView;get('tab-'+name).setAttribute('aria-selected',String(name===openingView));}
+
  let setup=false,connected=false;
  const meetingSync=new MeetingSync({send:op=>{if(user?.id!==op.by)throw Error('账号已切换，请重新操作');return request('/api/meetings/'+op.date,{method:op.clear?'DELETE':'PUT',keepalive:true});},changed:()=>publishState(),saved:value=>updateState(value)});
 
@@ -14,7 +19,7 @@
   const method=options.method||'GET',headers={...options.headers};if(method!=='GET'&&csrf)headers['X-CSRF-Token']=csrf;
   let body=options.body;if(body&&!(body instanceof Blob)&&!(body instanceof ArrayBuffer)){headers['Content-Type']='application/json';body=JSON.stringify(body);}
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),60000);let response;try{response=await fetch(route,{...options,method,headers,body,signal:controller.signal,credentials:'same-origin'});}finally{clearTimeout(timeout);}
-  if(!response.ok){let data;try{data=await response.json();}catch{}const error=Object.assign(Error(data?.error||'连接失败，请重试'),{status:response.status,data});if(response.status===401&&started){get('background-audio')?.pause();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);document.body.dataset.auth='locked';auth.hidden=false;setup=false;get('auth-title').textContent='请重新登录';get('setup-fields').hidden=true;get('login-fields').hidden=false;get('auth-submit').textContent='登录';for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=false;for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=true;}throw error;}
+  if(!response.ok){let data;try{data=await response.json();}catch{}const error=Object.assign(Error(data?.error||'连接失败，请重试'),{status:response.status,data});if(response.status===401&&started){get('background-audio')?.pause();get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);document.body.dataset.auth='locked';auth.hidden=false;get('auth-form').hidden=false;get('auth-retry').hidden=true;setup=false;get('auth-title').textContent='请重新登录';get('setup-fields').hidden=true;get('login-fields').hidden=false;get('auth-submit').textContent='登录';for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=false;for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=true;}throw error;}
   if(options.raw)return response;return response.json();
  }
  function updateState(value){if(value.meetings&&value.meetings!==shared?.meetings)meetingSync.accept(value.meetings);publishState(value);}
@@ -102,30 +107,33 @@
   updateState(await request('/api/state'));
   if(!started){
    started=true;accountUI();updateState(shared);
-   const scripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','views.js','music.js'];
+   const scripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
    appReady=Promise.all(scripts.map(file=>new Promise((resolve,reject)=>{
     const script=$new('script');
     // Download together and run in insertion order.
     script.async=false;
-    script.src=file;
+    script.src=file+'?v='+(document.querySelector('meta[name=app-version]')?.content||'current');
     script.onload=resolve;script.onerror=()=>reject(Error('页面加载失败，请刷新'));
     document.head.append(script);
    })));
   }
   await appReady;
-  document.body.dataset.auth='ready';auth.hidden=true;
+  document.body.dataset.auth='ready';auth.hidden=true;main.inert=false;main.removeAttribute('aria-busy');get('entry-login')?.remove();window.dispatchEvent(new Event('session-ready'));
   get('account-toggle').textContent=user.name;get('account-name').textContent=user.name;if(wasStarted)get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);
   events?.close();if(shared.realtime!==false){events=new EventSource('/api/events');events.addEventListener('update',event=>{try{const data=JSON.parse(event.data);if(data.kind!=='ping'){refresh().catch(()=>{});if(data.kind==='board')window.dispatchEvent(new Event('cloud-board-refresh'));}}catch{}});}
   if(shared.canMigrate&&hasLocalData()){get('account-feedback').textContent='此浏览器有旧数据，可迁移到共享空间';get('account-toggle').click();}
  }
  async function connect(){
+  auth.hidden=true;document.body.dataset.auth='checking';main.inert=false;main.setAttribute('aria-busy','true');
+  get('auth-form').hidden=true;get('auth-retry').hidden=true;get('auth-title').textContent='正在恢复登录…';
   const session=await request('/api/session');connected=true;setup=!session.configured;user=session.user;csrf=session.csrf;
   get('auth-title').textContent=setup?'创建两人账号':'登录';get('auth-description').textContent=setup?'仅首次设置。密码至少6位。':'';
   get('setup-fields').hidden=!setup;get('login-fields').hidden=setup;get('setup-token-label').hidden=!session.setupTokenRequired;get('auth-submit').textContent=setup?'创建并进入':'登录';
   for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=setup;
   for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=!setup;
   get('setup-token').disabled=!setup||!session.setupTokenRequired;
-  get('auth-form').hidden=setup&&session.setupAllowed===false;if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start();
+  get('auth-form').hidden=!!user||(setup&&session.setupAllowed===false);if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start();else{auth.hidden=true;document.body.dataset.auth='guest';main.removeAttribute('aria-busy');get('board-save-status').textContent='登录后查看白板';if(!get('entry-login')){const login=$new('button',{id:'entry-login',type:'button'});login.textContent=setup?'创建账号':'登录';login.onclick=()=>{auth.hidden=false;document.body.dataset.auth='locked';};get('music-player').before(login);}}
+
  }
  get('auth-form').onsubmit=async event=>{
   event.preventDefault();get('auth-error').textContent='';get('auth-submit').disabled=true;
@@ -134,5 +142,7 @@
  setInterval(()=>{if(user&&document.body.dataset.auth==='ready')refresh().catch(()=>{});},15000);
  window.addEventListener('beforeunload',event=>{if(meetingSync.pending.size){event.preventDefault();event.returnValue='';}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)refresh().catch(()=>{});});
- connect().catch(error=>{get('auth-title').textContent='连接失败';get('auth-error').textContent=error.message;});
+ function connectionError(error){auth.hidden=false;document.body.dataset.auth='locked';get('auth-title').textContent='连接失败';get('auth-description').textContent=error.message;get('auth-form').hidden=true;get('auth-retry').hidden=false;}
+ get('auth-retry').onclick=()=>connect().catch(connectionError);
+ connect().catch(connectionError);
 })();

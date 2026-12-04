@@ -26,6 +26,7 @@ function nearestMeeting(items,today=localDate()){return items.find(m=>m.date>=to
 const ownerName=id=>Cloud.state.people?.find(person=>person.id===id)?.name||'未命名账号';
 const moodOptions=$('#mood-options'),clearMood=$('#clear-mood'),moodFeedback=$('#mood-feedback');
 let moodSaving=false;
+moodOptions.replaceChildren();
 for(const [id,label] of Object.entries(CalendarMoods)){
   const button=document.createElement('button');
   button.type='button';button.className='mood-option';button.dataset.mood=id;
@@ -84,7 +85,7 @@ let savedRules=Cloud.state.rules,ruleTimer;
 
 let activeRules=savedRules;
 let year=new Date().getFullYear(),month=new Date().getMonth(),selectedDate='',animateDate='',isMarking=false;
-let monthTransition;
+let monthTransition,renderedCalendarSignature;
 function renderMeetingSync({pending,failed}={}){
   const banner=$('#meeting-sync-status'),message=$('#meeting-sync-message');
   const text=failed?'见面日未保存，已恢复原状态。':pending?'见面日同步中…':'';
@@ -94,6 +95,9 @@ function renderMeetingSync({pending,failed}={}){
   $('#meeting-sync-retry').hidden=!failed;
 }
 function render(){
+  const signature=JSON.stringify([year,month,localDate(),meetings.map(m=>[m.date,m.by,m.place||'']),activeRules,Cloud.state.moods,Cloud.state.people,Cloud.user.id]);
+  if(signature===renderedCalendarSignature){renderMoodPicker();return;}
+  renderedCalendarSignature=signature;
   closeDatePopover();
   renderMoodPicker();
   const next=nearestMeeting(meetings);meetingDate=next?.date||'';meetingBy=next?.by||'';meetingPlace=next?.place||'';
@@ -107,7 +111,7 @@ function render(){
   $('#meeting-owner').dataset.owner=meetingBy;
   for(const id of ['me','partner']){const item=$('.owner-'+id)?.parentElement;if(item)item.lastChild.textContent=ownerName(id)+'敲定';}
   $('#calendar-month').textContent=year+'年 '+(month+1)+'月';
-  const root=$('#calendar-days');root.replaceChildren();
+  const root=$('#calendar-days'),fragment=document.createDocumentFragment();
   const offset=(new Date(year,month,1,12).getDay()+6)%7,total=new Date(year,month+1,0).getDate(),cells=Math.ceil((offset+total)/7)*7;
   for(let i=0;i<cells;i++){
     const d=new Date(year,month,1-offset+i,12),date=localDate(d),entry=meetings.find(m=>m.date===date),owner=entry?.by||'',cell=document.createElement('div'),number=document.createElement('button');
@@ -137,8 +141,9 @@ function render(){
       cell.classList.add('has-moods');cell.append(strip);
     }
     if(events.length){cell.classList.add('has-events');number.setAttribute('aria-label',number.getAttribute('aria-label')+'，'+events.map(r=>r.title).join('，'));const labels=document.createElement('div');labels.className='day-events';labels.setAttribute('aria-hidden','true');for(const event of events.slice(0,2)){const label=document.createElement('span');label.textContent=({circle:'○',star:'☆',square:'□'}[event.shape||'circle'])+' '+event.title;labels.append(label);}if(events.length>2){const more=document.createElement('small');more.textContent='+'+(events.length-2);labels.append(more);}labels.onclick=()=>openDatePopover(number,date);cell.append(labels);}
-    cell.prepend(number);root.append(cell);
+    cell.prepend(number);fragment.append(cell);
   }
+  root.replaceChildren(fragment);
   animateDate='';
 }
 function changeMonth(direction,toToday=false){

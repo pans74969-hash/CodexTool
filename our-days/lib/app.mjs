@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import '../dist/calendar-rules.js';
 import '../dist/moods.js';
 import {createBackup} from './backup.mjs';
+import {calendarShell} from './calendar-shell.mjs';
 
 const derive=promisify(scrypt),hash=s=>createHash('sha256').update(s).digest('hex');
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -58,7 +59,13 @@ function staticEncoding(acceptEncoding=''){
 }
 
 async function sendStatic(req,res,file,relative){
- const content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
+ let content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
+ if(relative.split(path.sep).join('/')==='index.html'){
+  const assets=['calendar.css','music.css','cloud.css','cloud.js','calendar.js','moods.js','views.js','calendar-rules.js','editor-bridge.js','meeting-sync.js'];
+  const version=hash(Buffer.concat(await Promise.all(assets.map(name=>readFile(path.join(path.dirname(file),name)).catch(()=>Buffer.alloc(0)))))).slice(0,16);
+  let html=calendarShell(content.toString('utf8')).replace('</head>','<meta name="app-version" content="'+version+'"></head>');
+  html=html.replace(/ (src|href)="([^"?]+\.(?:css|js))"/g,(_,attr,url)=>' '+attr+'="'+url+'?v='+version+'"');content=Buffer.from(html);
+ }
  const extension=path.extname(file),compressible=textExtensions.has(extension)&&content.length>=1024;
  const etag='"'+hash(content)+'"';
  const headers={
@@ -148,11 +155,11 @@ export async function createApp(options={}){
  function objectClient(value){if(typeof value!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(value))throw fail(400,'客户端标识无效');return value;}
  function objectIds(value){if(!Array.isArray(value)||value.length>10000||value.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(value).size!==value.length)throw fail(400,'对象标识无效');return value;}
  function objectConflicts(ids,auth,clientId){return objectLeases().filter(item=>ids.includes(item.id)&&item.clientId!==clientId||ids.includes(item.id)&&!db.prepare('SELECT 1 FROM board_object_leases WHERE element_id=? AND session_id=?').get(item.id,auth.id));}
- function session(req){const raw=req.headers.cookie?.match(/(?:^|;\s*)our_days_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(!raw)return null;return db.prepare('SELECT s.*,u.name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires>?').get(hash(raw),Date.now())||null;}
+ function session(req,res,secure){const raw=req.headers.cookie?.match(/(?:^|;\s*)our_days_session=([a-f0-9]{64})(?:;|$)/)?.[1];if(!raw)return null;const found=db.prepare('SELECT s.*,u.name FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=? AND s.expires>?').get(hash(raw),Date.now())||null;if(found&&found.expires<Date.now()+83*86400000){found.expires=Date.now()+90*86400000;db.prepare('UPDATE sessions SET expires=? WHERE id=?').run(found.expires,found.id);res.setHeader('Set-Cookie',`our_days_session=${raw}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000${secure?'; Secure':''}`);}return found;}
  function newSession(res,userId,secure){
-  const raw=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex'),expires=Date.now()+30*86400000;
+  const raw=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex'),expires=Date.now()+90*86400000;
   db.prepare('INSERT INTO sessions(id,user_id,csrf,expires) VALUES(?,?,?,?)').run(hash(raw),userId,csrf,expires);
-  res.setHeader('Set-Cookie',`our_days_session=${raw}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure?'; Secure':''}`);
+  res.setHeader('Set-Cookie',`our_days_session=${raw}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000${secure?'; Secure':''}`);
   return {user:{id:userId,name:db.prepare('SELECT name FROM users WHERE id=?').get(userId).name},csrf};
  }
  function origin(req){
@@ -188,7 +195,7 @@ export async function createApp(options={}){
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
   try{
    if(req.url==='/api/health'&&req.method==='GET'){json(res,200,{ok:true});return;}
-   const expected=origin(req),url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=session(req);
+   const expected=origin(req),url=new URL(req.url,expected),route=url.pathname,method=req.method,auth=session(req,res,expected.startsWith('https:'));
    if(route==='/api/health'&&method==='GET'){json(res,200,{ok:true});return;}
    if(route==='/api/session'&&method==='GET'){json(res,200,{configured:configured(),setupTokenRequired:!!publicOrigin&&expected===publicOrigin,setupAllowed:!(localSetupOnly&&expected===publicOrigin),user:auth?{id:auth.user_id,name:auth.name}:null,csrf:auth?.csrf||null});return;}
    if(['POST','PUT','PATCH','DELETE'].includes(method))authorizeWrite(req,route==='/api/login'||route==='/api/setup'?null:auth,expected);
