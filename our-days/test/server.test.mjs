@@ -9,7 +9,7 @@ import {brotliDecompressSync,gunzipSync} from 'node:zlib';
 import {createApp} from '../lib/app.mjs';
 import {createBackup,restoreBackup} from '../lib/backup.mjs';
 
-test('server music is listed in filename order and streams only to signed-in users',async t=>{
+test('bundled music comes first and server tracks stream only to signed-in users',async t=>{
  const dataDir=await mkdtemp(path.join(os.tmpdir(),'our-days-music-'));
  const app=await createApp({dataDir});
  await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));t.after(()=>app.close());
@@ -19,19 +19,26 @@ test('server music is listed in filename order and streams only to signed-in use
  const headers={Cookie:setup.headers.get('set-cookie').split(';')[0]};
  const route='/api/background-music';
  assert.equal((await fetch(origin+route)).status,401);
- assert.deepEqual(await (await fetch(origin+route,{headers})).json(),[]);
+ const bundled=await (await fetch(origin+route,{headers})).json();
+ assert.deepEqual(bundled.map(track=>track.name),['Grrreta - 青萼时']);
+ assert.equal((await fetch(origin+bundled[0].url)).status,401);
+ const intro=await fetch(origin+bundled[0].url,{headers:{...headers,Range:'bytes=0-2'}});
+ assert.equal(intro.status,206);
+ assert.equal(await intro.text(),'ID3');
+ await writeFile(path.join(dataDir,'music','Grrreta - 青萼时.mp3'),'duplicate');
  await writeFile(path.join(dataDir,'music','10-音乐.MP3'),'track two');
  await writeFile(path.join(dataDir,'music','2-音乐.mp3'),'track one');
  await writeFile(path.join(dataDir,'music','notes.txt'),'ignore');
  const tracks=await (await fetch(origin+route,{headers})).json();
- assert.deepEqual(tracks.map(track=>track.name),['2-音乐','10-音乐']);
- assert.equal((await fetch(origin+tracks[0].url)).status,401);
- const part=await fetch(origin+tracks[0].url,{headers:{...headers,Range:'bytes=0-4'}});
+ assert.deepEqual(tracks.map(track=>track.name),['Grrreta - 青萼时','2-音乐','10-音乐']);
+ const localTrack=tracks[1];
+ assert.equal((await fetch(origin+localTrack.url)).status,401);
+ const part=await fetch(origin+localTrack.url,{headers:{...headers,Range:'bytes=0-4'}});
  assert.equal(part.status,206);
  assert.equal(part.headers.get('content-type'),'audio/mpeg');
  assert.equal(part.headers.get('content-range'),'bytes 0-4/9');
  assert.equal(await part.text(),'track');
- const head=await fetch(origin+tracks[0].url,{headers,method:'HEAD'});
+ const head=await fetch(origin+localTrack.url,{headers,method:'HEAD'});
  assert.equal(head.headers.get('content-length'),'9');
  assert.equal(await head.text(),'');
 });

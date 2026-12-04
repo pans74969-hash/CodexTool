@@ -13,6 +13,7 @@ ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/app/data
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY lib ./lib
+COPY music ./music
 COPY scripts ./scripts
 COPY server.mjs package.json ./
 RUN mkdir -p /app/data && chown -R node:node /app

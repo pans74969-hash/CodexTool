@@ -205,12 +205,17 @@ export async function createApp(options={}){
  if(publicOrigin&&setupToken.length<32)throw Error('部署环境必须设置至少 32 字符的 SETUP_TOKEN');
  await mkdir(path.join(dataDir,'assets'),{recursive:true,mode:0o700});
  await mkdir(musicDir,{recursive:true,mode:0o700});
+ const bundledTracks=await folderTracks(fileURLToPath(new URL('../music/',import.meta.url)));
+ const bundledIds=new Set(bundledTracks.map(track=>track.id));
  let playlist;
  async function musicTracks(){
   const stamp=await stat(musicDir).then(fileStamp).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-  if(stamp===null){playlist=null;return [];}
+  if(stamp===null){playlist=null;return bundledTracks;}
   if(playlist?.stamp===stamp)return playlist.tracks;
-  const next={stamp,tracks:folderTracks(musicDir)};playlist=next;
+  const tracks=folderTracks(musicDir).then(customTracks=>[
+   ...bundledTracks,...customTracks.filter(track=>!bundledIds.has(track.id))
+  ]);
+  const next={stamp,tracks};playlist=next;
   try{return await next.tracks;}catch(error){if(playlist===next)playlist=null;throw error;}
  }
  const db=new DatabaseSync(path.join(dataDir,'app.sqlite'),{timeout:5000});
