@@ -165,7 +165,7 @@
    })));
   }
   await appReady;
-  document.body.dataset.auth='ready';auth.hidden=true;main.inert=false;main.removeAttribute('aria-busy');get('entry-login')?.remove();window.dispatchEvent(new Event('session-ready'));
+  document.body.dataset.auth='ready';auth.hidden=true;main.inert=false;main.removeAttribute('aria-busy');window.dispatchEvent(new Event('session-ready'));
   get('account-toggle').textContent=user.name;get('account-name').textContent=user.name;if(wasStarted)get('excalidraw-frame').contentWindow?.postMessage({source:'our-days-cloud',type:'session-changed'},location.origin);
   events?.close();if(shared.realtime!==false){events=new EventSource('/api/events');events.addEventListener('update',event=>{try{const data=JSON.parse(event.data);if(data.kind==='board')window.dispatchEvent(new Event('cloud-board-refresh'));if(data.kind!=='ping'&&data.kind!=='objects'&&!document.hidden)refresh().catch(()=>{});}catch{}});}
   if(shared.canMigrate&&hasLocalData()){get('account-feedback').textContent='此浏览器有旧数据，可迁移到共享空间';get('account-toggle').click();}
@@ -179,7 +179,16 @@
   for(const input of get('login-fields').querySelectorAll('input,select'))input.disabled=setup;
   for(const input of get('setup-fields').querySelectorAll('input'))input.disabled=!setup;
   get('setup-token').disabled=!setup||!session.setupTokenRequired;
-  get('auth-form').hidden=!!user||(setup&&session.setupAllowed===false);if(setup&&session.setupAllowed===false){get('auth-title').textContent='等待账号初始化';get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';}if(user)await start(session.initialState);else{auth.hidden=true;document.body.dataset.auth='guest';main.removeAttribute('aria-busy');get('board-save-status').textContent='登录后查看白板';if(!get('entry-login')){const login=$new('button',{id:'entry-login',type:'button'});login.textContent=setup?'创建账号':'登录';login.onclick=()=>{auth.hidden=false;document.body.dataset.auth='locked';};get('music-player').before(login);}}
+  const waitingForSetup=setup&&session.setupAllowed===false;
+  get('auth-form').hidden=!!user||waitingForSetup;
+  if(waitingForSetup){
+   get('auth-title').textContent='等待账号初始化';
+   get('auth-description').textContent='请先在运行网站的电脑上创建两人账号，再刷新此页登录。';
+  }
+  if(user){await start(session.initialState);return;}
+  document.body.dataset.auth='locked';
+  auth.hidden=false;
+  main.removeAttribute('aria-busy');
 
  }
  get('auth-form').onsubmit=async event=>{

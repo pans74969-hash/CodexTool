@@ -47,6 +47,5 @@ body[data-auth=locked]>main{display:none}
 .board-edit-short{display:none}
 @media(max-width:480px){.board-edit-full{display:none}.board-edit-short{display:inline}#account-toggle{max-width:42px}}
 
-#entry-login{height:31px;border:1px solid #efedf4;border-radius:7px;padding:3px 12px;background:#fff;color:#6259bf;font:inherit;font-size:13px}
-body[data-auth=checking] .meeting-summary,body[data-auth=guest] .meeting-summary{visibility:hidden}
+body[data-auth=checking] .meeting-summary{visibility:hidden}
 [popover=manual]::backdrop{pointer-events:none}
