@@ -5,12 +5,15 @@ export function keepTextEditorAboveKeyboard(){
  if(!viewport)return ()=>{};
 
  const visibleHeight=()=>viewport.height*viewport.scale;
- let editor=null,done=null,request=0,restingHeight=visibleHeight(),restingWidth=host.innerWidth;
+ const keyboardIsVisible=()=>Math.max(host.document.documentElement.clientHeight,restingHeight)-visibleHeight()>=100;
+ let editor=null,done=null,request=0,submitTimer,hadKeyboard=false,composing=false;
+ let restingHeight=visibleHeight(),restingWidth=host.innerWidth;
  function resetPosition(){
   editor?.classList.remove('mobile-keyboard-editor');
   if(done)done.hidden=true;
  }
  const clear=()=>{
+  clearTimeout(submitTimer);hadKeyboard=false;composing=false;
   resetPosition();
   editor?.removeEventListener('input',schedule);
   editor?.removeEventListener('compositionstart',onComposition);
@@ -18,23 +21,38 @@ export function keepTextEditorAboveKeyboard(){
   done?.remove();done=null;
   editor=null;
  };
- function onComposition(event){done.disabled=event.type==='compositionstart';schedule();}
+ function onComposition(event){composing=event.type==='compositionstart';done.disabled=composing;schedule();}
+ function submit(){
+  const target=editor;
+  if(composing||!target?.isConnected)return;
+  // Excalidraw's native Ctrl/Cmd+Enter submits the current textarea and selects the saved text.
+  // A mobile keyboard can close while the textarea still has focus, so blur alone is insufficient.
+  const shortcut=new KeyboardEvent('keydown',{key:'Enter',code:'Enter',ctrlKey:true,metaKey:true,cancelable:true});
+  target.dispatchEvent(shortcut);
+  if(!target.isConnected&&target===editor)clear();
+ }
  function schedule(){if(!request)request=requestAnimationFrame(position);}
  function position(){
   request=0;
   if(!mobile.matches||host.innerWidth!==restingWidth){
    restingHeight=visibleHeight();restingWidth=host.innerWidth;
+   hadKeyboard=false;clearTimeout(submitTimer);
    resetPosition();
    return;
   }
   if(!editor?.isConnected){clear();restingHeight=visibleHeight();return;}
 
-  const frame=window.frameElement.getBoundingClientRect(),layoutHeight=host.document.documentElement.clientHeight;
-  if(Math.max(layoutHeight,restingHeight)-visibleHeight()<100){
+  if(!keyboardIsVisible()){
    resetPosition();
+   if(hadKeyboard&&!composing){
+    clearTimeout(submitTimer);
+    submitTimer=setTimeout(()=>{if(!keyboardIsVisible())submit();},180);
+   }
    return;
   }
+  hadKeyboard=true;clearTimeout(submitTimer);
 
+  const frame=window.frameElement.getBoundingClientRect();
   const container=editor.offsetParent?.getBoundingClientRect();
   if(!container)return;
   const left=Math.max(0,viewport.offsetLeft-frame.left);
@@ -66,7 +84,7 @@ export function keepTextEditorAboveKeyboard(){
   done=document.createElement('button');
   done.type='button';done.textContent='完成';done.className='mobile-keyboard-done';done.hidden=true;
   done.addEventListener('pointerdown',event=>event.preventDefault());
-  done.addEventListener('click',()=>{editor?.blur();clear();});
+  done.addEventListener('click',submit);
   editor.after(done);
   editor.addEventListener('input',schedule);
   editor.addEventListener('compositionstart',onComposition);
