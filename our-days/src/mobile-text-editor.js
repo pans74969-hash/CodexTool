@@ -11,6 +11,7 @@ export function keepTextEditorAboveKeyboard(api){
  origin.className='mobile-text-origin';origin.hidden=true;origin.setAttribute('aria-hidden','true');
  root.append(origin);
  let originTimer;
+ let pan=null,manuallyPanned=false;
 
  const visibleHeight=()=>viewport.height*viewport.scale;
  const keyboardIsVisible=()=>Math.max(host.document.documentElement.clientHeight,restingHeight)-visibleHeight()>=100;
@@ -24,7 +25,8 @@ export function keepTextEditorAboveKeyboard(api){
  const clear=()=>{
   clearTimeout(submitTimer);hadKeyboard=false;composing=false;
   resetPosition();
-  root.classList.remove('mobile-text-active');
+  root.classList.remove('mobile-text-active','mobile-text-panning');
+  pan=null;manuallyPanned=false;
   editor?.classList.remove('mobile-text-session');
   for(const event of ['input','select','keyup','pointerup','compositionupdate'])editor?.removeEventListener(event,schedule);
   editor?.removeEventListener('compositionstart',onComposition);
@@ -79,6 +81,7 @@ export function keepTextEditorAboveKeyboard(api){
   const point=sceneCoordsToViewportCoords({sceneX:element.x,sceneY:element.y},state);
   const minX=left+16,minY=top+14,maxX=right-16;
   const value=editor.value,zoom=state.zoom.value;
+  follow=follow&&!pan&&!manuallyPanned;
   const movedOffAnchor=!camera&&(Math.abs(point.x-minX)>4||Math.abs(point.y-minY)>4);
   if(follow&&(first||movedOffAnchor)){
    focusArea=area;
@@ -159,10 +162,12 @@ export function keepTextEditorAboveKeyboard(api){
   const editorSpace=available-24;
   const editorHeight=Math.max(Math.min(48,editorSpace),Math.min(available*.5,editorSpace-58,200));
   style.setProperty('--mobile-text-max-height',`${editorHeight}px`);
+  const scrollTop=editor.scrollTop;
   style.setProperty('--mobile-text-height','0px');
   editor.classList.add('mobile-keyboard-editor');
   style.setProperty('--mobile-text-height',`${editor.scrollHeight+2}px`);
-  if(editor.selectionEnd===editor.value.length&&editor.scrollHeight>editor.clientHeight)editor.scrollTop=editor.scrollHeight;
+  if(editor.selectionStart===editor.selectionEnd&&editor.selectionEnd===editor.value.length)editor.scrollTop=editor.scrollHeight;
+  else editor.scrollTop=scrollTop;
   showPosition(left,top,right,Math.max(top+12,bottom-12-editorHeight-8),container,time);
  }
 
@@ -173,6 +178,7 @@ export function keepTextEditorAboveKeyboard(api){
   focusDeadline=performance.now()+150;
   root.classList.add('mobile-text-active');
   editor.classList.add('mobile-text-session');
+  editor.wrap='soft';
   done=document.createElement('button');
   done.type='button';done.textContent='完成';done.className='mobile-keyboard-done';done.hidden=true;
   done.addEventListener('pointerdown',event=>event.preventDefault());
@@ -194,7 +200,38 @@ export function keepTextEditorAboveKeyboard(api){
   origin.hidden=false;
   clearTimeout(originTimer);originTimer=setTimeout(()=>{origin.hidden=true;},800);
  }
+ function stopCanvasEvent(event){event.preventDefault();event.stopImmediatePropagation();}
+ // Excalidraw's normal canvas pointer-down closes the text field. Capture the gesture first.
+ function startPan(event){
+  if(!event.isTrusted||!editor?.isConnected||event.button!==0||!event.target.matches?.('canvas.interactive'))return;
+  stopCanvasEvent(event);
+  if(pan||!event.isPrimary)return;
+  const {scrollX,scrollY,zoom}=api.getAppState();
+  pan={id:event.pointerId,x:event.clientX,y:event.clientY,scrollX,scrollY,zoom:zoom.value,moved:false};
+  event.target.setPointerCapture(event.pointerId);
+ }
+ function movePan(event){
+  if(event.pointerId!==pan?.id)return;
+  stopCanvasEvent(event);
+  const dx=event.clientX-pan.x,dy=event.clientY-pan.y;
+  if(!pan.moved&&Math.hypot(dx,dy)<4)return;
+  pan.moved=true;manuallyPanned=true;camera=null;
+  root.classList.add('mobile-text-panning');
+  api.updateScene({appState:{scrollX:pan.scrollX+dx/pan.zoom,scrollY:pan.scrollY+dy/pan.zoom},captureUpdate:CaptureUpdateAction.NEVER});
+  schedule();
+ }
+ function endPan(event){
+  if(event.pointerId!==pan?.id)return;
+  stopCanvasEvent(event);
+  const tapped=event.type==='pointerup'&&!pan.moved;
+  pan=null;root.classList.remove('mobile-text-panning');
+  if(tapped)submit();else schedule();
+ }
  function blur(event){if(event.target===editor)clear();}
+ window.addEventListener('pointerdown',startPan,true);
+ window.addEventListener('pointermove',movePan,true);
+ window.addEventListener('pointerup',endPan,true);
+ window.addEventListener('pointercancel',endPan,true);
  document.addEventListener('pointerdown',markOrigin,true);
  document.addEventListener('focusin',focus);
  document.addEventListener('focusout',blur);
@@ -205,6 +242,10 @@ export function keepTextEditorAboveKeyboard(api){
  return ()=>{
   clear();cancelAnimationFrame(request);
   clearTimeout(originTimer);origin.remove();
+  window.removeEventListener('pointerdown',startPan,true);
+  window.removeEventListener('pointermove',movePan,true);
+  window.removeEventListener('pointerup',endPan,true);
+  window.removeEventListener('pointercancel',endPan,true);
   document.removeEventListener('pointerdown',markOrigin,true);
   document.removeEventListener('focusin',focus);
   document.removeEventListener('focusout',blur);

@@ -8,7 +8,7 @@ globalThis.CalendarMoods=Object.freeze({
  shy:'害羞',
  tired:'疲惫',
  low:'烦躁',
- sad:'难过',
+ sad:'低落',
  annoyed:'生气',
  scared:'害怕',
  anxious:'焦虑'

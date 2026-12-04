@@ -51,10 +51,16 @@ html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
  text-align:start!important;
  writing-mode:horizontal-tb!important;
  white-space:pre-wrap!important;
- overflow:auto!important;
+ overflow-wrap:anywhere!important;
+ word-break:normal!important;
+ overflow-x:hidden!important;
+ overflow-y:auto!important;
+ overscroll-behavior:contain;
  opacity:1!important;
  z-index:50!important;
 }
+#root.mobile-text-active canvas.interactive{cursor:grab!important;touch-action:none}
+#root.mobile-text-panning canvas.interactive{cursor:grabbing!important}
 .excalidraw .mobile-keyboard-done{
  position:absolute;
  z-index:51;
