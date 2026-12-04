@@ -264,7 +264,17 @@ test('static board resources compress and revalidate without caching private API
  const unchanged=await get(editor,{'If-None-Match':original.headers.etag,'Accept-Encoding':'br'});
  assert.equal(unchanged.status,304);assert.equal(unchanged.headers.vary,'Accept-Encoding');assert.equal(unchanged.body.length,0);
 
- const page=await get('/editor.html');
+ const site=await get('/');
+ const frame=site.body.toString().match(/data-src="(\/editor\.html\?v=[a-f0-9]{16})"/)?.[1];
+ assert.ok(frame);
+ const page=await get(frame);
+ assert.equal(page.headers['cdn-cache-control'],'no-store');
+ const script=page.body.toString().match(/src="(\/editor\/editor\.js\?v=[a-f0-9]{16})"/)?.[1];
+ assert.ok(script);
+ assert.ok(page.body.toString().includes('href="'+script+'"'));
+ const editorScript=await get(script);
+ assert.equal(editorScript.status,200);
+ assert.equal(editorScript.headers['cdn-cache-control'],'no-store');
  const chunk=page.body.toString().match(/href="(\/editor\/chunks\/[^"]+)"/)?.[1];
  assert.ok(chunk);assert.match((await get(chunk)).headers['cache-control'],/immutable/);
  const session=await get('/api/session',{'Accept-Encoding':'br'});

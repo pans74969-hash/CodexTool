@@ -60,7 +60,8 @@ function staticEncoding(acceptEncoding=''){
 }
 
 const appScripts=['calendar-rules.js','moods.js','calendar.js','editor-bridge.js','music.js'];
-const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js','meeting-sync.js',...appScripts];
+const editorAssets=['editor/editor.js','editor/editor.css','editor-bootstrap.js'];
+const appAssets=['calendar.css','music.css','cloud.css','cloud.js','views.js','meeting-sync.js',...appScripts,'editor.html',...editorAssets];
 const fileStamp=info=>[info.size,info.mtimeMs,info.ctimeMs].join(':');
 const moodCatalogs=new WeakMap();
 function moodCatalog(asset,filename){
@@ -73,15 +74,23 @@ function moodCatalog(asset,filename){
  return moodCatalogs.get(asset);
 }
 
-async function staticContent(file,index,assetPaths,getStatic){
+async function staticContent(file,template,assetPaths,getStatic){
  let content=await readFile(file).catch(()=>{throw fail(404,'文件不存在');});
- if(index){
+ if(template){
   const version=hash(Buffer.concat(await Promise.all(assetPaths.map(asset=>readFile(asset).catch(()=>Buffer.alloc(0)))))).slice(0,16);
-  const preloads=appScripts.slice(0,3).map(name=>'<link rel="preload" as="script" href="'+name+'">').join('');
-  const moodFile=path.join(path.dirname(file),'moods.js');
-  const moods=moodCatalog(await getStatic(moodFile,false),moodFile);
-  let html=calendarShell(content.toString('utf8'),moods).replace('</head>','<meta name="app-version" content="'+version+'">'+preloads+'</head>');
-  html=html.replace(/ (src|href)="([^"?]+\.(?:css|js))"/g,(_,attr,url)=>' '+attr+'="'+url+'?v='+version+'"');content=Buffer.from(html);
+  let html=content.toString('utf8');
+  if(template==='calendar'){
+   const preloads=appScripts.slice(0,3).map(name=>'<link rel="preload" as="script" href="'+name+'">').join('');
+   const moodFile=path.join(path.dirname(file),'moods.js');
+   const moods=moodCatalog(await getStatic(moodFile),moodFile);
+   html=calendarShell(html,moods).replace('</head>','<meta name="app-version" content="'+version+'">'+preloads+'</head>');
+   html=html.replace('data-src="/editor.html"','data-src="/editor.html?v='+version+'"');
+  }
+  html=html.replace(/ (src|href)="([^"?]+\.(?:css|js))"/g,(match,attr,url)=>{
+   if(template==='editor'&&!editorAssets.includes(url.replace(/^\//,'')))return match;
+   return ' '+attr+'="'+url+'?v='+version+'"';
+  });
+  content=Buffer.from(html);
  }
  return {content,etag:'"' + hash(content) + '"',encoded:new Map()};
 }
@@ -89,15 +98,16 @@ async function staticContent(file,index,assetPaths,getStatic){
 function staticCache(){
  const entries=new Map(),limit=16*1024*1024;
  let size=0;
- async function getStatic(file,index){
-  const assetPaths=index?appAssets.map(name=>path.join(path.dirname(file),name)):[];
+ async function getStatic(file,template){
+  const assets=template==='calendar'?appAssets:template==='editor'?editorAssets:[];
+  const assetPaths=assets.map(name=>path.join(path.dirname(file),name));
   const info=await stat(file).catch(()=>{throw fail(404,'文件不存在');});
   if(!info.isFile())throw fail(404,'文件不存在');
   const stamps=await Promise.all(assetPaths.map(asset=>stat(asset).then(fileStamp).catch(()=>'-')));
   const stamp=[fileStamp(info),...stamps].join('|'),previous=entries.get(file);
   if(previous){entries.delete(file);if(previous.stamp===stamp){entries.set(file,previous);return previous.value;}size-=previous.size;}
-  const weight=info.size+(index?64*1024:0);
-  const value=staticContent(file,index,assetPaths,getStatic);
+  const weight=info.size+(template?64*1024:0);
+  const value=staticContent(file,template,assetPaths,getStatic);
   if(weight>limit)return value;
   const entry={stamp,value,size:weight};entries.set(file,entry);size+=weight;
   while(size>limit){const oldest=entries.keys().next().value;size-=entries.get(oldest).size;entries.delete(oldest);}
@@ -109,14 +119,15 @@ function staticCache(){
 
 async function sendStatic(req,res,file,relative,getStatic){
  const normalized=relative.split(path.sep).join('/');
- const {content,etag,encoded:variants}=await getStatic(file,normalized==='index.html');
+ const template=normalized==='index.html'?'calendar':normalized==='editor.html'?'editor':undefined;
+ const {content,etag,encoded:variants}=await getStatic(file,template);
  const extension=path.extname(file),compressible=textExtensions.has(extension)&&content.length>=1024;
  const headers={
   'Content-Type':extensionTypes[extension]||'application/octet-stream',
   'Cache-Control':hashedEditorFile.test(normalized)?'public, max-age=31536000, immutable':'no-cache',
   ETag:'W/'+etag
  };
- if(normalized==='index.html'||normalized==='moods.js')headers['CDN-Cache-Control']='no-store';
+ if(template||normalized==='moods.js'||normalized==='editor/editor.js')headers['CDN-Cache-Control']='no-store';
  if(compressible)headers.Vary='Accept-Encoding';
  const matchingTag=req.headers['if-none-match']?.split(',').some(tag=>['*',etag,'W/'+etag].includes(tag.trim()));
  if(matchingTag){res.writeHead(304,headers);res.end();return;}
@@ -184,7 +195,7 @@ export async function createApp(options={}){
  const publicDir=path.resolve(options.publicDir||fileURLToPath(new URL('../dist/',import.meta.url)));
  const getStatic=staticCache();
  const moodFile=path.join(publicDir,'moods.js');
- const loadMoodCatalog=async()=>moodCatalog(await getStatic(moodFile,false),moodFile);
+ const loadMoodCatalog=async()=>moodCatalog(await getStatic(moodFile),moodFile);
  const publicOrigin=options.publicOrigin??process.env.APP_ORIGIN??'';
  const setupToken=options.setupToken??process.env.SETUP_TOKEN??'';
  const localSetupOnly=options.localSetupOnly??(process.env.LOCAL_SETUP_ONLY==='1');
