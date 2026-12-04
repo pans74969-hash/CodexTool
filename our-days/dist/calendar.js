@@ -111,7 +111,6 @@ function render(){
   $('#meeting-detail').textContent=meetingDate?displayDate(meetingDate)+' · '+new Date(meetingDate+'T12:00:00').toLocaleDateString('zh-CN',{weekday:'long'})+(meetingPlace?' · '+meetingPlace:''):'';
   $('#meeting-owner').textContent=meetingDate?(meetingBy?ownerName(meetingBy)+'敲定':'') : '';
   $('#meeting-owner').dataset.owner=meetingBy;
-  for(const id of ['me','partner']){const item=$('.owner-'+id)?.parentElement;if(item)item.lastChild.textContent=ownerName(id)+'敲定';}
   $('#calendar-month').textContent=year+'年 '+(month+1)+'月';
   const root=$('#calendar-days'),fragment=document.createDocumentFragment(),monthKey=year+'-'+month,monthChanged=monthKey!==gridMonth;
   const rulesKey=JSON.stringify(activeRules),meetingsByDate=new Map();
