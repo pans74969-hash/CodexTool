@@ -14,4 +14,10 @@
 
 - [原视频](references/crab-demo.mp4) 开头 0–4 秒展示点破蟹盖、双指对拉、把壳和浆揉回去。[抖音来源](https://www.douyin.com/video/7721174949884833393)
 - [造型截图](references/crab-style.jpg) 以左上角的橙色珠光蟹和圆木盘为准。参考资料仅供内部比对，不参与构建，公开仓库前请确认分享权限。
-- 当前为本地 HTML 原型，尚未提交抖音。后续优先在 iPhone 真机验证拖拽延迟、连续揉捏和震动。普通网页无法保证触发 iPhone 震动。抖音小站 CLI、登录状态及授权均需在新设备单独配置。
+- 当前为本地 HTML 原型，尚未提交抖音。后续优先在 iPhone 真机验证拖拽延迟、连续揉捏和震动。普通网页无法保证触发 iPhone 震动。
+
+## 抖音小站 Skill
+
+本项目随附 [douyin-interact-bridge-skill 1.2.0](.agents/skills/douyin-interact-bridge-skill/SKILL.md)，包含配套脚本、参考资料及调试工具。换电脑后用 Codex 打开 nienie 目录。如果未自动识别，可要求 Codex 直接读取上面的 SKILL.md。
+
+本地试玩和构建无需安装抖音工具。要在新设备上校验、预览或投稿，请按照[抖音官方安装指南](https://creator.douyin.com/doubridge/interact_bridge_cli/install.md)安装 CLI、登录并核验资格。仓库里的 Skill 是固定版本，更新全局安装不会同步更新此目录。

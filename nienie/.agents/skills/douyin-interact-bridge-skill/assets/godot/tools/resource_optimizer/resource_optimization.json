@@ -1,0 +1,57 @@
+{
+  "texture": {
+    "presets": {
+      "high_quality_2048": {
+        "usage": "少量高清大图，优先保留细节。",
+        "options": {
+          "compress/mode": 1,
+          "process/size_limit": 2048,
+          "mipmaps/generate": false,
+          "detect_3d/compress_to": 0,
+          "compress/lossy_quality": 0.9
+        }
+      },
+      "balanced_1024": {
+        "usage": "少量背景大图，兼顾清晰度与包体。",
+        "options": {
+          "compress/mode": 1,
+          "process/size_limit": 1024,
+          "mipmaps/generate": false,
+          "detect_3d/compress_to": 0,
+          "compress/lossy_quality": 0.7
+        }
+      },
+      "vram_compressed_512": {
+        "usage": "普通 UI 元素，最长边不超过 512；需检查文字及透明边缘的块压缩效果。",
+        "options": {
+          "compress/mode": 2,
+          "process/size_limit": 512,
+          "mipmaps/generate": false,
+          "detect_3d/compress_to": 0,
+          "compress/high_quality": false
+        }
+      },
+      "vram_compressed_256": {
+        "usage": "普通 UI 元素，最长边不超过 256；需检查文字及透明边缘的块压缩效果。",
+        "options": {
+          "compress/mode": 2,
+          "process/size_limit": 256,
+          "mipmaps/generate": false,
+          "detect_3d/compress_to": 0,
+          "compress/high_quality": false
+        }
+      },
+      "vram_compressed_128": {
+        "usage": "普通 UI 元素，最长边不超过 128；需检查文字及透明边缘的块压缩效果。",
+        "options": {
+          "compress/mode": 2,
+          "process/size_limit": 128,
+          "mipmaps/generate": false,
+          "detect_3d/compress_to": 0,
+          "compress/high_quality": false
+        }
+      }
+    },
+    "rules": []
+  }
+}

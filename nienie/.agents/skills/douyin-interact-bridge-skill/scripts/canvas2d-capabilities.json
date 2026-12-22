@@ -1,0 +1,45 @@
+{
+  "profiles": {
+    "web-policy-v1": {
+      "evidence": "对齐 sdk/policy/ 共享能力策略（apiPolicyVersion 4，Canvas2D 合同排除项与全局拒绝基线）",
+      "unavailable_2d": {
+        "clip": "矩形裁切用 drawImage 源矩形，其他遮罩验证普通离屏画布合成。",
+        "isPointInPath": "用绘制与命中共用的图形数据计算内部命中。",
+        "isPointInStroke": "按原玩法需要的线宽、端点和连接计算描边命中。",
+        "lineDashOffset": "用路径累计长度和偏移量计算需绘制的虚线段。",
+        "drawFocusIfNeeded": "根据互动内容选中状态绘制焦点或高亮反馈。"
+      },
+      "unavailable_globals": {
+        "OffscreenCanvas": "使用目标已验证的普通临时画布作为离屏缓存。",
+        "createImageBitmap": "载入包内图片，或使用普通临时画布作为绘图源。",
+        "Worker": "评估主线程分帧或构建时离线计算。",
+        "SharedWorker": "评估主线程分帧或构建时离线计算。",
+        "WebSocket": "浏览器原生 WebSocket 受限；需要长连接时改用公共 SDK dy.connectSocket()，纯单机玩法则移除联网。",
+        "VideoFrame": "使用目标已验证的宿主视频帧或包内序列帧。",
+        "MediaRecorder": "使用目标已验证的宿主能力或确认替代方案。",
+        "AudioWorkletNode": "合成音频离线渲染为包内资源，其他处理核实宿主替代。",
+        "OfflineAudioContext": "将离线渲染移到构建阶段，运行时读取包内音轨。",
+        "webkitOfflineAudioContext": "将离线渲染移到构建阶段，运行时读取包内音轨。"
+      },
+      "review_2d": {}
+    },
+    "android-detail-41.5.0-sample": {
+      "evidence": "光栅实验室 Android 抖音 41.5.0 详情页 H5 样例，设备加载包哈希未核实",
+      "unavailable_2d": {
+        "createConicGradient": "使用包内渐变贴图或已验证的等效 2D 绘制。",
+        "getContextAttributes": "记录业务请求的参数，另外核实宿主实际状态。",
+        "reset": "新版 CLI 的 h5-adapter 已内置兜底；若需兼容旧包请显式重建绘制状态、路径和裁剪。",
+        "isContextLost": "在可观察的生命周期变化或绘制失败后重建资源。",
+        "filter": "使用预处理素材或验证限定区域的等效处理。",
+        "letterSpacing": "为固定文本预排版，或按字体和语言实现并验证字距。"
+      },
+      "unavailable_globals": {},
+      "review_2d": {
+        "getLineDash": "补测返回值、状态栈和尺寸变化后的行为。",
+        "drawFocusIfNeeded": "在目标容器验证焦点效果，或由互动内容状态直接绘制。",
+        "roundRect": "确认 ZIP 中有可达兜底，或目标具备对应原生实现。",
+        "createImageData": "确认 ZIP 中有可达兜底，并验证实际尺寸和返回类型。"
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "version": "v59.1-3c53ccda1",
+  "source": "https://ui.perfetto.dev/v59.1-3c53ccda1/",
+  "sha256": {
+    "engine_bundle.js": "93ac1b67d8787e722aca6e840fc22fe00feacca1ea55d8b02267385df9d8b246",
+    "trace_processor.wasm": "fe40dbe9c757706508457b07113ef849943b23a2e065fb4ee333ea4a81073fc6"
+  },
+  "upstreamWorkerSha256": "f2cd36078ac9fd6be51a5c1e0b6abd79753e96e10dc82e679aaa5d142677cad8",
+  "modifications": [
+    "engine_bundle.js: force useMemory64=false to match the bundled standard trace_processor.wasm."
+  ]
+}

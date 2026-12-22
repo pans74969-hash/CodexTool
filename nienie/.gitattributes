@@ -2,3 +2,5 @@
 *.png binary
 *.jpg binary
 index.html linguist-generated=true
+
+.agents/skills/douyin-interact-bridge-skill/** -text
