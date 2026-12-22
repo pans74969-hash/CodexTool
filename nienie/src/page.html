@@ -1,6 +1,31 @@
-<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>咔嚓！爆浆蟹</title>
-<style>/*STYLE*/</style>
-<main><header><small>咔 嚓！捏 捏 乐</small><h1>脆皮爆浆蟹</h1></header>
-<div id=plate><canvas width=1000 height=1000></canvas></div>
-<footer><p id=tip>轻点碎壳 · 按住拉开</p><button id=sound>声音 开</button><button id=reset>↻ 再来一只</button></footer></main>
-<script>/*GAME*/</script></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>脆皮爆浆蟹 · 捏捏</title>
+  <style>/*STYLE*/</style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><span>捏 捏</span><b>手感研究所</b></div>
+      <h1>脆皮爆浆蟹</h1>
+    </header>
+    <div id="pouch">
+      <canvas width="800" height="800" aria-label="点按蟹腿、蟹钳或蟹盖，单指拖动碎壳和蟹膏，双指拉开再揉回"></canvas>
+    </div>
+    <footer>
+      <p id="tip" aria-live="polite">按住蟹盖或蟹腿</p>
+      <div id="hint">点按破壳，单指揉捏，双指拉开</div>
+      <div class="actions">
+        <button id="sound" aria-pressed="true" aria-label="声音">
+          <svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3z"/><path id="waves" d="M16 8q4 4 0 8m3-11q7 7 0 14"/></svg><span>声音开</span>
+        </button>
+        <button id="reset"><svg viewBox="0 0 24 24"><path d="M4 9a9 9 0 1 1 0 7M4 3v6h6"/></svg>重新捏</button>
+      </div>
+    </footer>
+  </main>
+  <script>/*GAME*/</script>
+</body>
+</html>

@@ -1,638 +1,305 @@
-const $ = (x) => document.querySelector(x),
-  c = $("canvas"),
-  g = layer(1000),
-  img = new Image(),
-  N = 400,
-  rand = Math.random,
-  cl = (x, a, b) => Math.max(a, Math.min(b, x)),
-  dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-function layer(w) {
-  let l = document.createElement("canvas");
-  l.width = l.height = w;
-  return l.getContext("2d");
-}
-const src = layer(800),
-  shell = layer(800),
-  juice = layer(500),
-  f = new Float32Array(250000),
-  pix = juice.createImageData(500, 500),
-  fract = layer(800),
-  base = layer(800);
-let cells,
-  balls,
-  chips,
-  hands = new Map(),
-  ox,
-  oy,
-  kick,
-  ac,
-  on = true,
-  last = 0,
-  active = false;
-fract.scale(2, 2);
-base.scale(2, 2);
-function init() {
-  clearWarp();
-  fract.clearRect(0, 0, 400, 400);
-  base.clearRect(0, 0, 400, 400);
-  hands.clear();
-  ox = oy = kick = 0;
-  balls = [];
-  chips = [];
-  cells = [];
-  $("#tip").textContent = "轻点碎壳 · 按住拉开";
-  for (let i = 0; i < 21; i++)
-    for (let j = 0; j < 21; j++)
-      cells.push({
-        x: ((i + 0.1 + 0.8 * rand()) * N) / 21,
-        y: ((j + 0.1 + 0.8 * rand()) * N) / 21,
-      });
-  for (let a of cells) {
-    let p = [
-      [0, 0],
-      [N, 0],
-      [N, N],
-      [0, N],
-    ];
-    for (let b of cells) {
-      if (a === b) continue;
-      let d = ([x, y]) =>
-          (x - (a.x + b.x) / 2) * (b.x - a.x) +
-          (y - (a.y + b.y) / 2) * (b.y - a.y),
-        q = [];
-      p.forEach((v, i) => {
-        let w = p[(i + 1) % p.length],
-          u = d(v),
-          t = d(w);
-        if (u <= 0) q.push(v);
-        if (u > 0 != t > 0)
-          q.push(v.map((z, k) => z + ((w[k] - z) * u) / (u - t)));
-      });
-      p = q;
-    }
-    a.path = new Path2D();
-    p.forEach((v) => a.path.lineTo(...v));
-    a.path.closePath();
+const tip = $("#tip"),
+  hint = $("#hint"),
+  sound = $("#sound");
+const mouseMode = window.matchMedia("(pointer:fine)");
+let playing = false;
+function updateTip() {
+  const h = hands.values().next().value;
+  if (pair?.opened) {
+    tip.textContent = bodySolid.cut ? "往中间推，揉回一团" : "继续往两边拉";
+    hint.textContent = bodySolid.cut
+      ? h?.mirror
+        ? "往回拖动，揉进碎壳"
+        : "合拢双指，再换方向拉"
+      : "轻拉会变薄，用力拉开会撕裂";
+    return;
   }
-  rebuild();
-  wake();
-}
-function rebuild() {
-  shell.setTransform(2, 0, 0, 2, 0, 0);
-  shell.clearRect(0, 0, N, N);
-  shell.drawImage(src.canvas, 0, 0, N, N);
-  shell.globalCompositeOperation = "source-atop";
-  shell.drawImage(fract.canvas, 0, 0, N, N);
-  for (let a of cells)
-    if (a.dead) {
-      shell.globalCompositeOperation = "source-atop";
-      shell.lineWidth = 4;
-      shell.strokeStyle = "#79200d";
-      shell.stroke(a.path);
-      shell.lineWidth = 2;
-      shell.strokeStyle = "#ffd08a";
-      shell.stroke(a.path);
-      shell.globalCompositeOperation = "destination-out";
-      shell.fill(a.path);
-    }
-  shell.globalCompositeOperation = "source-over";
-}
-function hit(p) {
-  return (
-    p.x >= 0 &&
-    p.x < N &&
-    p.y >= 0 &&
-    p.y < N &&
-    shell.getImageData(p.x * 2, p.y * 2, 1, 1).data[3] > 70
-  );
-}
-function fx(crack) {
-  let now = performance.now();
-  if (now - last < 55) return;
-  last = now;
-  try {
-    if (window.dy?.vibrateShort) dy.vibrateShort({});
-    else navigator.vibrate?.(crack ? 22 : 9);
-  } catch {}
-  if (!on || !ac) return;
-  for (let i = 0; i < (crack ? 9 : 2); i++) {
-    let t = ac.currentTime + rand() * 0.085,
-      d = 0.025 + rand() * 0.055,
-      v = ac.createGain(),
-      o;
-    if (crack && i < 7) {
-      let b = ac.createBuffer(1, Math.ceil(d * ac.sampleRate), ac.sampleRate),
-        z = b.getChannelData(0);
-      for (let j = 0; j < z.length; j++) z[j] = rand() * 2 - 1;
-      o = ac.createBufferSource();
-      o.buffer = b;
-      let h = ac.createBiquadFilter();
-      h.type = "bandpass";
-      h.frequency.value = 800 + rand() * 5100;
-      o.connect(h).connect(v);
-    } else {
-      o = ac.createOscillator();
-      o.frequency.setValueAtTime(150 + rand() * 150, t);
-      o.frequency.exponentialRampToValueAtTime(crack ? 62 : 650, t + d);
-      o.connect(v);
-    }
-    v.gain.setValueAtTime(0.17, t);
-    v.gain.exponentialRampToValueAtTime(0.001, t + d);
-    v.connect(ac.destination);
-    o.start(t);
-    o.stop(t + d);
-  }
-}
-const tau = Math.PI * 2;
-function fissure(x, y, t, len, width) {
-  let path = new Path2D();
-  path.moveTo(x, y);
-  for (let i = 0; i < len; i++) {
-    let a = t + (rand() - 0.5) * 1.55,
-      d = 4 + rand() * 6;
-    x += Math.cos(a) * d;
-    y += Math.sin(a) * d;
-    path.lineTo(x, y);
-    if (width > 1 && i === 4)
-      fissure(x, y, t + (rand() < 0.5 ? 1 : -1), 4, 0.85);
-  }
-  fract.save();
-  fract.lineJoin = "round";
-  fract.translate(0.8, 1);
-  fract.strokeStyle = "#ffe8a9";
-  fract.lineWidth = width;
-  fract.stroke(path);
-  fract.translate(-0.8, -1);
-  fract.strokeStyle = "#721a07";
-  fract.stroke(path);
-  fract.restore();
-}
-function pearl(ctx, x, y, r) {
-  let m = ctx.createRadialGradient(x - r * 0.35, y - r * 0.46, 0, x, y, r);
-  m.addColorStop(0, "#fffbcc");
-  m.addColorStop(0.22, "#ffdc60");
-  m.addColorStop(0.68, "#ff9800");
-  m.addColorStop(1, "#cc5100");
-  ctx.fillStyle = m;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, tau);
-  ctx.fill();
-}
-function smash(p) {
-  if (!hit(p)) return false;
-  for (let i = 0; i < 9; i++)
-    fissure(
-      p.x,
-      p.y,
-      ((i + rand() * 0.64) * tau) / 9,
-      8 + rand() * 4,
-      1.3 + rand() * 0.8,
-    );
-  let now = performance.now();
-  for (let a of cells)
-    if (
-      !a.dead &&
-      (dist(a, p) < 31 + rand() * 10 ||
-        shell.isPointInPath(a.path, p.x * 2, p.y * 2))
-    ) {
-      a.dead = true;
-      let dx = a.x - p.x,
-        dy = a.y - p.y;
-      base.save();
-      base.clip(a.path);
-      base.fillStyle = "#e87706";
-      base.fillRect(a.x - 35, a.y - 35, 70, 70);
-      for (let i = 0; i < 45; i++)
-        pearl(
-          base,
-          a.x + rand() * 32 - 16,
-          a.y + rand() * 32 - 16,
-          1 + rand() * 4,
-        );
-      base.restore();
-      chips.push({
-        a,
-        dx: dx * 1.6 + rand() * 23 - 12,
-        dy: dy * 1.6 + rand() * 23 - 12,
-        h: 25 + rand() * 39,
-        spin: rand() * 6 - 3,
-        time: now + dist(a, p) * 1.3,
-        scale: 0.43 + rand() * 0.35,
-      });
-      for (let j = 0; j < 2; j++)
-        spawn(a.x, a.y, 10 + rand() * 11, dx * 0.044, dy * 0.044, now + 85);
-    }
-  spawn(p.x, p.y, 29, 0, 0, now + 85);
-  for (let i = 0; i < 11; i++) {
-    let t = rand() * tau,
-      v = 3 + rand() * 7;
-    spawn(p.x, p.y, 2 + rand() * 4, v * Math.cos(t), v * Math.sin(t), now);
-  }
-  chips = chips.slice(-70);
-  balls = balls.slice(-450);
-  rebuild();
-  kick = 1;
-  fx(true);
-  $("#tip").textContent = "双指拉开 · 往回揉一揉";
-  return true;
-}
-function spawn(x, y, r, vx, vy, time) {
-  balls.push({ x, y, r, vx, vy, time, seed: rand() * 8 });
-}
-let prev = 0;
-function fluid(now, dt) {
-  f.fill(0);
-  let moving = false;
-  for (let b of balls) {
-    let t = cl((now - b.time) / 320, 0, 1),
-      decay = 0.83 ** dt;
-    b.x = cl(b.x + (b.vx * (1 - decay)) / 0.17, -28, 428);
-    b.y = cl(b.y + (b.vy * (1 - decay)) / 0.17, -28, 428);
-    b.vx *= decay;
-    b.vy *= decay;
-    moving ||= t < 1 || Math.abs(b.vx) + Math.abs(b.vy) > 0.03;
-    let X = b.x + 50,
-      Y = b.y + 50,
-      R = b.r * (0.3 + 1.36 * t * (2 - t) + 0.22 * Math.sin(t * Math.PI)),
-      inv = 1 / (R * R);
-    for (let y = Math.max(0, Math.floor(Y - R)); y <= Math.min(499, Y + R); y++)
-      for (
-        let x = Math.max(0, Math.floor(X - R));
-        x <= Math.min(499, X + R);
-        x++
-      ) {
-        let w = 1 - ((x - X) ** 2 + (y - Y) ** 2) * inv;
-        if (w > 0) f[y * 500 + x] += w * w;
-      }
-  }
-  let data = pix.data;
-  data.fill(0);
-  for (let i = 501; i < 249499; i++)
-    if (f[i] > 0.29) {
-      let u = f[i],
-        x = i % 500,
-        y = (i / 500) | 0;
-      let n = Math.sin(0.31 * x + 0.18 * y) + Math.cos(0.38 * y - 0.21 * x),
-        k = 0.65 + u;
-      let dx = (f[i + 1] - f[i - 1]) / k + 0.019 * n,
-        dy =
-          (f[i + 500] - f[i - 500]) / k + 0.019 * Math.cos(0.64 * x + 0.3 * y);
-      let l = (dx + dy) / Math.sqrt(0.009 + dx * dx + dy * dy);
-      let spec =
-        Math.max(
-          0,
-          (0.09 + 0.62 * dx + 0.55 * dy) /
-            Math.sqrt(0.09 ** 2 + dx * dx + dy * dy) /
-            1.299,
-        ) ** 27;
-      let t = Math.min(1, (u - 0.29) * 2.4),
-        a = 180 * spec;
-      data[i * 4] = 188 + 60 * t + 36 * l + a;
-      data[i * 4 + 1] = 48 + 94 * t + 42 * l + a + 9 * n;
-      data[i * 4 + 2] = 4 + 5 * t + a + 10 * l;
-      data[i * 4 + 3] = Math.min(255, (u - 0.29) * 2500);
-    }
-  juice.putImageData(pix, 0, 0);
-  g.save();
-  g.shadowColor = "#73300388";
-  g.shadowBlur = 5;
-  g.shadowOffsetY = 4;
-  g.drawImage(juice.canvas, -50, -50);
-  g.restore();
-  for (let b of balls)
-    if (b.r > 9) {
-      let r = cl((now - b.time) / 250, 0, 1);
-      for (let j = 0; j < 3; j++) {
-        let a = b.seed + j * 2.4;
-        pearl(
-          g,
-          b.x + Math.cos(a) * b.r * 0.65 * r,
-          b.y + Math.sin(a) * b.r * 0.65 * r,
-          (1.6 + 1.1 * Math.sin(a)) * r,
-        );
-      }
-    }
-  return moving;
+  if (h?.moved && hands.size === 1 && !h.mirror) {
+    tip.textContent = "隔着袋子慢慢揉";
+  } else if (h?.leg && !h.popped) tip.textContent = h.leg.part.hand ? "按住蟹钳" : "按住蟹腿";
+  else if (brokenAt === null && !legVertices.length)
+    tip.textContent = h ? "继续按住蟹盖" : "按住蟹盖或蟹腿";
+  else if (brokenAt === null) tip.textContent = "轻轻搓动袋子";
+  else if (bodySolid.cut) tip.textContent = "拖动局部，或捏住两边往回推";
+  else if (splitCount) tip.textContent = "换个方向，再捏一次";
+  else tip.textContent = performance.now() - brokenAt < 570 ? "蟹黄冒出来了" : "按住一处，来回搓揉";
+  hint.textContent = mouseMode.matches
+    ? "点按破壳，拖动揉捏 · Shift + 拖动模拟双指"
+    : "点按破壳，单指揉捏，双指拉开";
 }
 function wake() {
-  if (!active) {
-    active = true;
+  if (!playing) {
+    playing = true;
     requestAnimationFrame(draw);
   }
 }
+// The input clock trails the event stream by one screen interval. Consume
+// both hands together, at the same simulation time, once per 120 Hz tick.
+const LAG = 2 * STEP;
+function resetInputs() {
+  for (const id of hands.keys()) if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+}
+function sampleAt(h, t) {
+  const q = h.queue;
+  while (q.length && t >= q[0].t - 1e-6) h.last = q.shift();
+  const a = h.last,
+    b = q[0];
+  if (!b) return a;
+  const f = clamp((t - a.t) / (b.t - a.t || 1));
+  return { x: mix(a.x, b.x, f), y: mix(a.y, b.y, f) };
+}
+function integrateInput(t) {
+  let step = 0;
+  for (const h of hands.values()) {
+    const p = sampleAt(h, t);
+    if (!h.moved) {
+      if (distance(p, h.start) < 7) {
+        if (!h.popped && t - h.time >= (h.leg ? 155 : 590)) pop(h);
+        continue;
+      }
+      h.moved = true;
+      if (
+        h.leg ||
+        (h.lid && (brokenAt === null || cells.some((a) => !a.dead && distance(a, h.start) < 16)))
+      )
+        pop(h);
+      grab(targets());
+      updateTip();
+    }
+    if (h.regrip) {
+      if (distance(h.p, p) < 1) continue;
+      h.regrip = false;
+      updateTip();
+    }
+    step = Math.max(step, distance(p, h.p));
+    h.p = p;
+  }
+  if (step > 0.00001) {
+    drag(targets());
+    rubSound(step);
+  }
+}
+function driveTo(time) {
+  // Drop background-tab backlog. Never substitute a long variable step.
+  if (time - simTime > 8 * STEP) simTime = time - 8 * STEP;
+  while (time - simTime >= STEP - 0.000001) {
+    simTime += STEP;
+    if (hands.size) integrateInput(simTime);
+    if (motion > 0 || rebound > 0) advance();
+  }
+}
 function draw(now) {
-  let dt = cl((now - prev) / 16.67, 0.3, 3);
-  prev = now;
-  active = false;
-  if (!dirty) {
-    renderWarp(now);
-    return;
-  }
-  g.setTransform(2, 0, 0, 2, 0, 0);
-  g.clearRect(0, 0, 500, 500);
-  g.translate(50 + ox, 50 + oy + kick * 2);
-  kick *= 0.68;
-  g.drawImage(base.canvas, 0, 0, N, N);
-  g.save();
-  g.shadowColor = "#5b230962";
-  g.shadowOffsetY = 15;
-  g.shadowOffsetX = 5;
-  g.shadowBlur = 15;
-  g.drawImage(shell.canvas, 0, 0, N, N);
-  g.restore();
-  let moving = balls.length && fluid(now, dt);
-  for (let b of chips) {
-    let t = cl((now - b.time) / 490, 0, 1),
-      v = 1 - (1 - t) ** 2,
-      z = 4 * t * (1 - t) * b.h,
-      s = 1 - v * (1 - b.scale),
-      a = b.a;
-    let x = a.x + b.dx * v,
-      y = a.y + b.dy * v;
-    g.save();
-    g.translate(x, y - z);
-    g.rotate(v * b.spin);
-    g.scale(s, s * Math.cos(t * tau));
-    g.translate(-a.x, -a.y);
-    g.shadowColor = "#59210088";
-    g.shadowBlur = 2 + z * 0.2;
-    g.shadowOffsetY = 4 + z;
-    g.fillStyle = "#ab410d";
-    g.fill(a.path);
-    g.shadowColor = "transparent";
-    g.clip(a.path);
-    g.translate(0, -2);
-    if (t > 0.32 && t < 0.59) {
-      g.fillStyle = "#ffad52";
-      g.fill(a.path);
-    } else g.drawImage(src.canvas, 0, 0, N, N);
-    g.strokeStyle = "#ffe9ab";
-    g.lineWidth = 2;
-    g.stroke(a.path);
-    g.restore();
-    if (t < 1) moving = true;
-  }
-
-  raw = g.getImageData(0, 0, 1000, 1000).data;
-  dirty = moving || kick > 0.01;
-  renderWarp(now);
-  if (dirty) wake();
-}
-const out = c.getContext("2d"),
-  size = 800,
-  step = 4,
-  W = size / step + 1,
-  unit = size / 500;
-c.width = c.height = size;
-let U,
-  V,
-  T,
-  S,
-  raw,
-  dirty = true,
-  returning = 0,
-  clock = 0;
-const frame = out.createImageData(size, size);
-function clearWarp() {
-  U = new Float32Array(W * W);
-  V = U.slice();
-  T = U.slice();
-  S = U.slice();
-  dirty = true;
-  returning = 0;
-}
-function sample(a, x, y) {
-  let i = x | 0,
-    j = y | 0,
-    k = i + j * W,
-    u = x - i,
-    v = y - j;
-  return (
-    (a[k] * (1 - u) + a[k + 1] * u) * (1 - v) +
-    (a[k + W] * (1 - u) + a[k + W + 1] * u) * v
-  );
-}
-function material(p) {
-  let x = cl(((p.x + 50) * unit) / step, 0, W - 1.001),
-    y = cl(((p.y + 50) * unit) / step, 0, W - 1.001);
-  return { x: p.x + sample(U, x, y) / unit, y: p.y + sample(V, x, y) / unit };
-}
-// Advect rest coordinates in small steps. Nearby contact points pin the opposite side.
-function pull(a, p) {
-  const n = Math.ceil(dist(a.p, p) / 5);
-  if (!n) return;
-  const dx = (p.x - a.p.x) / n,
-    dy = (p.y - a.p.y) / n;
-  const others = [...hands.values()].filter((h) => h !== a);
-  for (let m = 1; m <= n; m++) {
-    const X = a.p.x + m * dx,
-      Y = a.p.y + m * dy;
-    const rad = a.radius;
-    for (let j = 0, k = 0; j < W; j++)
-      for (let i = 0; i < W; i++, k++) {
-        let x = (i * step) / unit - 50,
-          y = (j * step) / unit - 50,
-          r = ((x - X) ** 2 + (y - Y) ** 2) / (rad * rad);
-        if (r >= 1) {
-          T[k] = U[k];
-          S[k] = V[k];
-          continue;
-        }
-        let w = (1 - r) ** 3;
-        for (let h of others) {
-          let d = (x - h.p.x) ** 2 + (y - h.p.y) ** 2;
-          w *= d / (d + r * rad * rad + 0.001);
-        }
-        // Thin the trailing bridge under tension, thicken it on a reverse stroke.
-        let len = Math.hypot(dx, dy),
-          nx = -dy / len,
-          ny = dx / len;
-        let along = ((x - X) * dx + (y - Y) * dy) / len,
-          across = (x - X) * nx + (y - Y) * ny;
-        let pinch =
-          cl(((-along * across) / (rad * rad)) * 1.9, -0.32, 0.32) * len * w;
-        let sx = cl(i - ((dx * w - pinch * nx) * unit) / step, 0, W - 1.001),
-          sy = cl(j - ((dy * w - pinch * ny) * unit) / step, 0, W - 1.001);
-        T[k] = sample(U, sx, sy) - dx * w * unit;
-        S[k] = sample(V, sx, sy) - dy * w * unit;
-      }
-    [U, T] = [T, U];
-    [V, S] = [S, V];
-  }
-  a.p = p;
-}
-function renderWarp(now) {
-  let dt = cl(now - clock, 1, 45);
-  clock = now;
-  if (!hands.size && returning > 0) {
-    let q = Math.min(returning, dt),
-      f = Math.exp(
-        -0.275 *
-          (Math.exp(-(540 - returning) / 145) -
-            Math.exp(-(540 - returning + q) / 145)),
-      );
-    for (let k = 0; k < U.length; k++) {
-      U[k] *= f;
-      V[k] *= f;
-    }
-    returning -= q;
-  }
-  let dst = frame.data;
-  for (let y = 0; y < size; y++) {
-    let j = y >> 2,
-      v = (y & 3) * 0.25;
-    for (let i = 0; i < W - 1; i++) {
-      let k = j * W + i,
-        u0 = U[k] * (1 - v) + U[k + W] * v,
-        v0 = V[k] * (1 - v) + V[k + W] * v;
-      let du = (U[k + 1] * (1 - v) + U[k + W + 1] * v - u0) * 0.25,
-        dv = (V[k + 1] * (1 - v) + V[k + W + 1] * v - v0) * 0.25;
-      let shade = cl(1 - 0.12 * du - 0.08 * dv, 0.82, 1.14);
-      for (let b = 0; b < 4; b++) {
-        let x = i * 4 + b,
-          xx = ((x + u0 + b * du) / unit) * 2,
-          yy = ((y + v0 + b * dv) / unit) * 2,
-          o = (y * size + x) * 4;
-        if (xx < 0 || yy < 0 || xx >= 999 || yy >= 999) {
-          dst[o + 3] = 0;
-          continue;
-        }
-        let h = xx | 0,
-          l = yy | 0,
-          t = (l * 1000 + h) * 4,
-          rx = xx - h,
-          ry = yy - l;
-        for (let z = 0; z < 4; z++, t++)
-          dst[o + z] =
-            ((raw[t] + (raw[t + 4] - raw[t]) * rx) * (1 - ry) +
-              (raw[t + 4000] + (raw[t + 4004] - raw[t + 4000]) * rx) * ry) *
-            (z === 3 ? 1 : shade);
-      }
-    }
-  }
-  out.putImageData(frame, 0, 0);
-  if (returning > 0 && !hands.size) wake();
+  playing = false;
+  driveTo(now - LAG);
+  if (renderer) renderer.paint(simTime);
+  else paintPouch(simTime);
+  const pending = [...hands.values()].some((h) => h.queue.length || (!h.moved && !h.popped));
+  if (brokenAt !== null && simTime - brokenAt >= 570 && tip.textContent === "蟹黄冒出来了")
+    updateTip();
+  if (motion > 0 || rebound > 0 || pending) wake();
 }
 function pos(e) {
-  let r = c.getBoundingClientRect();
+  const r = canvas.getBoundingClientRect(),
+    scale = renderer ? VIEW_SCALE : 1;
   return {
-    x: cl(((e.clientX - r.left) * 500) / r.width - 50, -14, 414),
-    y: cl(((e.clientY - r.top) * 500) / r.height - 50, -25, 425),
+    x: clamp(200 + (((e.clientX - r.left) * 400) / r.width - 200) * scale, 25, 375),
+    y: clamp(196 + (((e.clientY - r.top) * 400) / r.height - 196) * scale, 30, 370),
   };
 }
-function breakAt(a) {
-  if (!a.hard || a.broken) return;
-  a.broken = smash(a.anchor);
-  dirty = true;
-  wake();
-}
-c.onpointerdown = (e) => {
-  if (!cells || e.button > 0) return;
-  let p = pos(e),
-    anchor = material(p),
-    hard = hit(anchor) && !balls.some((b) => dist(b, anchor) < b.r * 0.7);
-  if (!hard && !balls.some((b) => dist(b, anchor) < 32)) return;
-  try {
-    ac ??= new AudioContext();
-    ac.resume();
-  } catch {}
-  c.setPointerCapture(e.pointerId);
-  let a = {
-    p,
-    start: p,
-    anchor,
-    hard,
-    moved: false,
-    radius: dist(anchor, { x: 200, y: 200 }) < 112 ? 156 : 116,
-  };
-  hands.set(e.pointerId, a);
-  if (hard) a.timer = setTimeout(() => breakAt(a), 185);
-  else fx(false);
-  returning = 0;
-};
-c.onpointermove = (e) => {
-  let a = hands.get(e.pointerId);
-  if (!a) return;
-  let p = pos(e);
-  if (!a.moved && dist(a.start, p) < 2.5) return;
-  a.moved = true;
-  if (dist(a.start, p) > 15) breakAt(a);
-  if (balls.length) {
-    let m = material(a.p),
-      dx = cl(p.x - a.p.x, -8, 8),
-      dy = cl(p.y - a.p.y, -8, 8);
-    for (let b of balls) {
-      let w = Math.max(0, 1 - dist(m, b) / 48);
-      if (!w) continue;
-      b.vx = cl(b.vx + dx * w * 0.045, -1.7, 1.7);
-      b.vy = cl(b.vy + dy * w * 0.045, -1.7, 1.7);
-      dirty = true;
-    }
+function pick(p) {
+  // The intact lid occludes the leg roots. Elsewhere the outline follows
+  // the actual triangles, including displaced claws and individual shards.
+  const leg = pickLeg(p);
+  const onFilling = blocks.some((m) => exposed(m) && solidContains(m, p));
+  if (brokenAt === null && Math.hypot((p.x - cx) / 86, (p.y - cy) / 89) <= 1) {
+    return { lid: true };
   }
-  pull(a, p);
-  if (performance.now() - last > 195 && dist(a.start, p) > 10) fx(false);
+  // A visible solid leg can lie over filling dragged out from a previous break.
+  if (leg) return { leg };
+  if (brokenAt !== null && cells.some((a) => distance(a, p) < 19)) return { lid: true };
+  if (onFilling || chips.some((c) => distance(c, p) < 9)) return {};
+  return null;
+}
+function pop(h) {
+  if (h.popped) return;
+  h.popped = true;
+  if (h.leg) {
+    // The other finger may already have opened this spot on the same leg.
+    const hit = pickLeg(h.start);
+    if (hit) crackLeg(hit, h.start, h.moved);
+    else pressDough(h.start);
+  } else if (h.lid) smash(h.start, h.moved ? 0.44 : 1);
+  else {
+    pressDough(h.start);
+    fx("squish", 0.6);
+    motion = Math.max(motion, 350);
+    wake();
+  }
+}
+function targets() {
+  const all = [...hands.values()],
+    a = all[0];
+  if (all.length === 1 && a.mirror) {
+    const origin = a.mirrorOrigin;
+    return [
+      a.p,
+      { x: clamp(2 * origin.x - a.p.x, 25, 375), y: clamp(2 * origin.y - a.p.y, 30, 370) },
+    ];
+  }
+  return all.map((h) => h.p);
+}
+function begin(e) {
+  if (!cells || hands.size >= 2 || e.button > 0) return;
+  const p = pos(e);
+  const picked = pick(p);
+  if (!picked) return;
+  const time = e.timeStamp;
+  if (!hands.size && !motion && !rebound) simTime = time;
+  else driveTo(time);
+  unlock();
+  canvas.setPointerCapture(e.pointerId);
+  const h = {
+    ...picked,
+    start: p,
+    p,
+    time,
+    last: { ...p, t: time },
+    queue: [],
+    moved: false,
+    popped: false,
+    mirror:
+      e.pointerType === "mouse" &&
+      e.shiftKey &&
+      !picked.leg &&
+      (bodySolid.cut || distance(p, center) < 105),
+    mirrorOrigin: bodySolid.cut ? center : p,
+  };
+  hands.set(e.pointerId, h);
+  rebound = 0;
+  if (brokenAt === null && h.lid) makeCracks(p);
+  if (hands.size === 2) {
+    for (const a of hands.values()) {
+      if (a.leg || (brokenAt === null && a.lid)) pop(a);
+      a.popped = true;
+      a.moved = true;
+      a.mirror = false;
+      a.regrip = false;
+    }
+    grab(targets());
+  } else if (brokenAt !== null || legVertices.length) {
+    if (!h.leg && !(h.lid && brokenAt === null)) pressDough(p);
+    fx("squish", 0.42);
+  }
+  updateTip();
   wake();
-};
-c.onpointerup =
-  c.onpointercancel =
-  c.onlostpointercapture =
-    (e) => {
-      let a = hands.get(e.pointerId);
-      if (!a) return;
-      clearTimeout(a.timer);
-      if (e.type === "pointerup") {
-        if (a.moved) pull(a, pos(e));
-        else if (a.hard) breakAt(a);
-        else {
-          let edge = cells
-            .filter((b) => !b.dead && dist(b, a.anchor) < 68 && hit(b))
-            .sort((b, d) => dist(b, a.anchor) - dist(d, a.anchor))[0];
-          if (edge) {
-            smash({ x: edge.x, y: edge.y });
-            dirty = true;
-          }
-        }
-      }
-      hands.delete(e.pointerId);
-      if (!hands.size) returning = 540;
-      wake();
-    };
-$("#sound").onclick = () => {
-  $("#sound").textContent = (on = !on) ? "声音 开" : "声音 关";
+}
+function move(e) {
+  const h = hands.get(e.pointerId);
+  if (!h) return;
+  const events = e.getCoalescedEvents?.();
+  // Some browsers deliver a 30 Hz stream a full frame behind the simulation.
+  // Give a late packet three substeps to reach its destination. Preserve all
+  // relative timestamps inside it. Never extrapolate past a measured sample.
+  const span = e.timeStamp - (h.lastReport ?? h.time);
+  h.lastReport = e.timeStamp;
+  const delay =
+    span > 24 && span < 58 && e.type === "pointermove"
+      ? Math.max(0, simTime + 3 * STEP - e.timeStamp)
+      : 0;
+  for (const point of events?.length ? events : [e]) {
+    const a = h.queue.at(-1) || h.last;
+    // Do not interpolate across a long stationary hold.
+    const t = Math.max(a.t, point.timeStamp + delay);
+    if (t - a.t > 60) h.queue.push({ x: a.x, y: a.y, t: t - LAG });
+    h.queue.push({ ...pos(point), t });
+  }
+  wake();
+}
+function end(e) {
+  const h = hands.get(e.pointerId);
+  if (!h) return;
+  if (e.type === "pointerup") {
+    move(e);
+    const endTime = h.queue.at(-1)?.t ?? e.timeStamp;
+    driveTo(endTime);
+    // Consume the fractional final interval, including an up between frames.
+    integrateInput(endTime);
+    if (!h.moved && !h.popped) pop(h);
+  }
+  hands.delete(e.pointerId);
+  if (hands.size) {
+    const remaining = hands.values().next().value;
+    remaining.regrip = true;
+    grab(targets());
+    updateTip();
+  } else release();
+  wake();
+}
+function bindInput() {
+  canvas.onpointerdown = begin;
+  canvas.onpointermove = move;
+  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = end;
+  canvas.oncontextmenu = (e) => e.preventDefault();
+}
+function useCanvas() {
+  renderer = null;
+  const next = canvas.cloneNode(false);
+  canvas.replaceWith(next);
+  canvas = next;
+  ctx = canvas.getContext("2d");
+}
+function startRenderer() {
+  try {
+    renderer = createRenderer(canvas);
+    if (!renderer) useCanvas();
+    else
+      canvas.addEventListener(
+        "webglcontextlost",
+        (e) => {
+          e.preventDefault();
+          hands.clear();
+          release();
+          useCanvas();
+          bindInput();
+          prepareFragments();
+          for (const a of cells) if (a.dead) a.texture = a.fragment;
+          dirty = true;
+          wake();
+        },
+        { once: true },
+      );
+  } catch (e) {
+    console.warn("WebGL2 initialization failed", e);
+    useCanvas();
+  }
+  bindInput();
+}
+window.addEventListener("blur", () => {
+  if (hands.size) {
+    hands.clear();
+    release();
+  }
+});
+sound.onclick = () => {
+  enabled = !enabled;
+  muteEffects();
+  sound.setAttribute("aria-pressed", String(enabled));
+  sound.querySelector("span").textContent = enabled ? "声音开" : "声音关";
+  $("#waves").setAttribute("d", enabled ? "M16 8q4 4 0 8m3-11q7 7 0 14" : "M16 9l6 6m-6 0l6-6");
+  if (enabled) {
+    unlock();
+    fx("chip", 0.55);
+  }
 };
 $("#reset").onclick = () => {
-  for (let h of hands.values()) clearTimeout(h.timer);
+  if (cells) init();
+};
+const image = new Image();
+image.onload = () => {
+  prepareCrab(image);
+  preparePouch();
+  startRenderer();
+  prepareLegShapes();
   init();
 };
-function tray() {
-  const l = layer(850),
-    im = l.createImageData(850, 850),
-    d = im.data;
-  const grain = Array.from({ length: 2500 }, () => Math.random() - 0.5);
-  for (let i = 0; i < 850 * 850; i++) {
-    const x = i % 850,
-      y = (i / 850) | 0,
-      u = x * 0.76 + y * 0.65,
-      v = 700 + y * 0.76 - x * 0.65,
-      h = v + 4 * Math.sin(u / 139 + v / 87) + 2 * Math.sin(v / 43 + u / 191);
-    const n =
-      grain[Math.floor(h)] * 24 +
-      grain[Math.floor(h * 0.26)] * 13 +
-      Math.sin(h * 0.094) * 6 +
-      Math.random() * 14 -
-      7 +
-      Math.sin(u / 50 + h * 2) * 3 +
-      25 * (y / 850) -
-      Math.cos(x / 215) * 14;
-    d.set([184 + n, 112 + n, 48 + n * 0.78, 255], 4 * i);
-  }
-  l.putImageData(im, 0, 0);
-  $("#plate").style.backgroundImage = "url(" + l.canvas.toDataURL() + ")";
-  $("#plate").style.backgroundSize = "cover";
-}
-tray();
-img.onload = () => {
-  src.drawImage(img, 0, 0, 800, 800);
-  init();
-};
-img.src = "data:image/png;base64,__CRAB__";
+image.src = "data:image/png;base64,__CRAB__";
