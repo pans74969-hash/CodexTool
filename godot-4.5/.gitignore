@@ -1,0 +1,15 @@
+# Extracted editor, portable preferences and per-machine export templates
+/engine/local/
+
+# Only generated Godot files. Commit .uid and .import alongside their sources.
+.godot/
+*.translation
+**/project/build/
+**/project/exports/
+**/project/.douyin-interact-bridge-cli/
+*.keystore
+*.p12
+*.pfx
+*.tmp
+Thumbs.db
+.DS_Store

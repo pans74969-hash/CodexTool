@@ -1,0 +1,12 @@
+*.cmd text eol=crlf
+*.md text eol=lf
+*.godot text eol=lf
+*.gd text eol=lf
+*.uid text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.gdshader text eol=lf
+*.svg text eol=lf
+*.import text eol=lf
+engine/*.txt -text
+engine/*.zip binary -filter
