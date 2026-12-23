@@ -1,0 +1,35 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Shader" path="res://crystal.gdshader" id="2"]
+[ext_resource type="Shader" path="res://finish.gdshader" id="3"]
+
+[sub_resource type="ShaderMaterial" id="Gem"]
+shader = ExtResource("2")
+
+[sub_resource type="ViewportTexture" id="Rendered"]
+viewport_path = NodePath("Facets")
+
+[sub_resource type="ShaderMaterial" id="Print"]
+shader = ExtResource("3")
+
+[node name="Aquamarine" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Facets" type="SubViewport" parent="."]
+disable_3d = true
+size = Vector2i(216, 288)
+render_target_update_mode = 4
+
+[node name="Solid" type="ColorRect" parent="Facets"]
+material = SubResource("Gem")
+offset_right = 216.0
+offset_bottom = 288.0
+
+[node name="Print" type="Sprite2D" parent="."]
+texture_filter = 1
+material = SubResource("Print")
+texture = SubResource("Rendered")
+centered = false
+
+[node name="Caption" type="Node2D" parent="."]
