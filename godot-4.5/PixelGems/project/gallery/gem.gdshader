@@ -10,6 +10,24 @@ uniform float ior;
 uniform mat3 view_to_cut;
 uniform float phase;
 uniform float scale_px;
+uniform vec3 stock;
+uniform bool carving = false;
+uniform float cut_age[96];
+uniform float polish = 1.;
+uniform float shadow_scale = 1.;
+// The workshop renders only the stone, above a separate moving lap.
+uniform bool workshop = false;
+uniform float girdle_radius = 2.;
+uniform float feed_offset = 0.;
+// Offcuts dissolve into pixels at the work area's edges, before the HUD.
+uniform float offcut_y = -500.;
+uniform float show_facet = 0.;
+uniform float facet_gloss[57];
+uniform float reveal = 0.;
+// Additional half-spaces for the uncut crystal and any permanent overcuts.
+uniform bool journey = false;
+uniform vec4 limits[28];
+uniform int limit_count = 0;
 
 const vec3 PAPER = vec3(.92549,.91373,.8902);
 const vec3 INK = vec3(.1098,.098,.149);
@@ -31,8 +49,68 @@ vec4 trim_ray(vec4 span, vec3 p, vec3 d, float grow, int i) {
 	return span;
 }
 
-vec4 span_of_stone(vec3 p, vec3 d, float grow) {
-	vec4 s = vec4(-9., 9., -1., -1.);
+// The stock is an ellipsoid with small planar breaks. Negative IDs denote
+// unworked material. The finished crystal keeps its original face indices.
+vec3 crust_normal(int i) {
+	float az=float(i)*2.39996+float(kind)*1.61;
+	float z=1.-(float(i)+.5)/9.;
+	return vec3(sqrt(1.-z*z)*vec2(cos(az),sin(az)),z);
+}
+
+vec4 raw_span(vec3 p,vec3 d,float grow) {
+	vec3 axes=stock+vec3(grow);
+	vec3 q=p/axes;
+	vec3 v=d/axes;
+	float a=dot(v,v), b=dot(q,v);
+	float disc=b*b-a*(dot(q,q)-1.);
+	if (disc<0.) return vec4(1.,-1.,-1.,-1.);
+	vec4 s=vec4((-b-sqrt(disc))/a,(-b+sqrt(disc))/a,-2.,-2.);
+	for (int i=0; i<18; i++) {
+		vec3 n=crust_normal(i);
+		float den=dot(v,n);
+		float gap=.925+.032*sin(14.2*float(i)+float(kind))-dot(q,n);
+		if (abs(den)<.00001) {
+			if (gap<0.) return vec4(1.,-1.,-1.,-1.);
+			continue;
+		}
+		float dist=gap/den;
+		if (den<0. && dist>s.x) s.xz=vec2(dist,-3.-float(i));
+		if (den>0.) s.y=min(s.y,dist);
+	}
+	return s;
+}
+
+// When only one side of the heart notch has been cut, the untouched
+// lobe stops at the symmetry plane instead of hiding the first incision.
+vec4 half_lobe(vec4 s,float x,float dx,float grow) {
+	if(abs(dx)<.000001) {
+		if(x>grow) s.y=-100.;
+	} else {
+		float t=(grow-x)/dx;
+		if(dx<0. && t>s.x) s.xz=vec2(t,-1.);
+		if(dx>0. && t<s.y) s.yw=vec2(t,-1.);
+	}
+	return s;
+}
+
+vec4 cut_span(vec3 p, vec3 d, float grow) {
+	vec4 s = carving ? raw_span(p,d,grow) : vec4(-9., 9., -1., -1.);
+	// The final round girdle is swept around the stone's axis. It does
+	// not introduce any extra flat facets between the upper and lower halves.
+	if (workshop && girdle_radius<1.5) {
+		float r=girdle_radius+grow;
+		float a=dot(d.xy,d.xy), b=dot(p.xy,d.xy), c=dot(p.xy,p.xy)-r*r;
+		if (a<.000001) {
+			if (c>0.) s.y=-10.;
+		} else {
+			float disc=b*b-a*c;
+			if (disc<0.) return vec4(1.,-1.,-1.,-1.);
+			float enter=(-b-sqrt(disc))/a;
+			if (enter>s.x) s.xz=vec2(enter,-30.);
+			float leave=(-b+sqrt(disc))/a;
+			if (leave<s.y) s.yw=vec2(leave,-30.);
+		}
+	}
 	int common = kind==0 ? count-4 : count;
 	for (int i=0; i<96; i++) {
 		if (i==common || s.x>s.y) break;
@@ -43,11 +121,37 @@ vec4 span_of_stone(vec3 p, vec3 d, float grow) {
 	// actually touch. A ray passing through the cleft can miss both lobes.
 	vec4 a = trim_ray(trim_ray(s,p,d,grow,common),p,d,grow,common+1);
 	vec4 b = trim_ray(trim_ray(s,p,d,grow,common+2),p,d,grow,common+3);
+	if(journey) {
+		bool emptyA=planes[common].w>2.6 && planes[common+1].w>2.6;
+		bool emptyB=planes[common+2].w>2.6 && planes[common+3].w>2.6;
+		if(emptyA!=emptyB) {
+			a=half_lobe(a,-p.x,-d.x,grow);
+			b=half_lobe(b,p.x,d.x,grow);
+		}
+	}
 	if (a.x>a.y || a.y<0.) return b;
 	if (b.x>b.y || b.y<0.) return a;
 	if (a.x>b.x) { vec4 tmp=a; a=b; b=tmp; }
 	if (a.y>=b.x && b.y>a.y) a.yw=b.yw;
 	return a;
+}
+
+vec4 span_of_stone(vec3 p, vec3 d, float grow) {
+	vec4 s = cut_span(p,d,grow);
+	for(int i=0;i<28;i++) {
+		if(i>=limit_count || s.x>s.y) break;
+		vec4 f=limits[i];
+		float den=dot(d,f.xyz);
+		float gap=f.w+grow-dot(p,f.xyz);
+		if(abs(den)<.000001) {
+			if(gap<0.) s.y=-100.;
+		} else {
+			float t=gap/den;
+			if(den<0. && t>s.x) s.xz=vec2(t,-100.-float(i));
+			if(den>0. && t<s.y) s.yw=vec2(t,-100.-float(i));
+		}
+	}
+	return s;
 }
 
 float seam(vec3 p, int face) {
@@ -72,6 +176,76 @@ float glint_id(vec3 marks) {
 	return fract(q.z*(q.x+q.y));
 }
 
+vec3 crust(vec3 p,int id) {
+	vec3 n=id==-2 ? normalize(p/(stock*stock)) : normalize(crust_normal(-id-3)/stock);
+	vec3 key=view_to_cut*normalize(vec3(-.65,-.83,.61));
+	vec3 cell=floor(p*17.);
+	float grain=glint_id(cell);
+	float layer=glint_id(floor(p*6.));
+	float light=dot(n,key)+.18*layer;
+	float shade=light>.86 ? .64 : (light>.34 ? .51 : (light>-.27 ? .40 : .29));
+	shade+=grain>.92 ? .10 : (grain<.11 ? -.09 : 0.);
+	vec3 tone=mix(vec3(shade),ramp[1].rgb,.21);
+	// Flecks of mineral run through the rind in object space.
+	float vein=abs(p.y+.39*p.x+.21*p.z+.11*sin(p.x*5.+float(kind))-.085*layer);
+	if ((vein<.072 && grain>.22) || (layer>.88 && grain>.73))
+		tone=ramp[light>.41 ? 4 : 2].rgb;
+	if (grain>.982) tone=mix(ramp[6].rgb,WHITE,.2);
+	return tone;
+}
+
+vec3 unfinished(vec3 p,int id) {
+	vec3 n=limits[id].xyz;
+	vec3 v=transpose(view_to_cut)*n;
+	float light=dot(v,normalize(vec3(-.54,-.79,.59)));
+	float grit=glint_id(floor(p*31.));
+	float band=glint_id(floor(p*vec3(6.,11.,9.)));
+	float value=3.48+2.48*light+.67*(band-.5);
+	if(grit<.06) value-=.85;
+	if(grit>.93) value+=.93;
+	float edge=10.;
+	for(int i=0;i<28;i++){
+		if(i>=limit_count) break;
+		if(i!=id) edge=min(edge,limits[i].w-dot(limits[i].xyz,p));
+	}
+	if(edge*scale_px<.62) value+=1.65;
+	return mix(ramp[clamp(int(floor(value+.5)),0,8)].rgb,vec3(.87,.86,.91),.14);
+}
+
+float gloss_at(int id) {
+	if(journey) return cut_age[id];
+	return facet_gloss[id];
+}
+
+vec3 matte_cut(vec3 p,int id) {
+	vec3 n=planes[id].xyz;
+	vec3 v=transpose(view_to_cut)*n;
+	float light=dot(v,normalize(vec3(-.54,-.79,.82)))+.28*(glint_id(n*15.)-.5);
+	int k=clamp(int(floor(light*2.7+3.7)),1,7);
+	vec3 c=mix(ramp[k].rgb,vec3(.84,.84,.86),.23);
+	if (workshop) {
+		// Keep the gallery's unpolished color steps, with restrained scuff
+		// marks fixed to each facet, including the horizontal table.
+		vec3 axis=abs(n.z)>.99 ? vec3(1.,0.,0.) : normalize(cross(n,vec3(0.,0.,1.)));
+		vec2 uv=scale_px*vec2(dot(p,axis),dot(p,cross(n,axis)));
+		float row=floor(uv.y-.22*uv.x);
+		float stroke=glint_id(vec3(floor(uv.x/10.+fract(.37*row)*4.),row,9.));
+		float dust=glint_id(vec3(floor(uv),float(id)));
+		if (stroke<.12 || dust<.036) c=mix(c,ramp[max(k-2,0)].rgb,.23);
+		if (stroke>.91 || dust>.95) c=mix(c,ramp[8].rgb,.37);
+	}
+	float edge=seam(p,id)*max(.4,v.z);
+	if (edge<.55) c=ramp[8].rgb;
+	if (workshop && id==count-1 && show_facet>0.)
+		c=mix(c,fire[0].rgb,show_facet*(edge<.84 ? .95 : .23));
+	if (carving) {
+		float u=cut_age[id];
+		if (u<.94) c=WHITE;
+		else if (u<1.24) c=ramp[7].rgb;
+	}
+	return c;
+}
+
 // Reflections of a tall key light, black flags and a thin secondary strip.
 // The same studio is sampled by the surface and the image inside the stone.
 float studio(vec3 w) {
@@ -94,17 +268,23 @@ vec3 crystal(vec3 hit, vec3 dir, int entry) {
 	vec3 route=vec3(float(entry),0.,0.);
 	float internal_edge=100.;
 	float bounce_glow=0.;
+	float clarity=1.;
 	for (int j=0; j<3; j++) {
 		vec3 start=p+.00014*d;
 		vec4 clip=span_of_stone(start,d,0.);
-		if (clip.w<0. || clip.y<0. || clip.x>clip.y) break;
+		if ((clip.w<0. && clip.w!=-30.) || clip.y<0. || clip.x>clip.y) break;
 		int id=int(clip.w);
 		p=start+clip.y*d;
 		depth+=clip.y;
-		vec3 n=planes[id].xyz;
+		vec3 n;
+		if (id==-30) n=normalize(vec3(p.xy,0.));
+		else {
+			n=planes[id].xyz;
+			if (workshop) clarity=min(clarity,.54+.46*gloss_at(id));
+		}
 		if (j==0) {
 			route.y=clip.w;
-			internal_edge=seam(p,id);
+			if (id>=0) internal_edge=seam(p,id);
 			d=reflect(d,n);
 			bounce_glow=studio(to_view*d);
 		} else {
@@ -144,6 +324,7 @@ vec3 crystal(vec3 hit, vec3 dir, int entry) {
 	if (ridge<.42 && zone>.14) col=mix(col,ramp[8].rgb,.56);
 	if (ridge<.48 && surf.y<-.27) col=ramp[8].rgb;
 	if (ridge<.72 && flash>.86) col=WHITE;
+	if (clarity<1.) col=mix(ramp[5].rgb,col,clarity);
 	return col;
 }
 
@@ -151,10 +332,13 @@ vec3 caustic(vec2 xy) {
 	vec2 q=xy-vec2(93.,137.);
 	q.x-=.27*q.y;
 	vec2 size=vec2(kind==1 || kind==2 ? 38. : 44.,8.5);
+	size*=shadow_scale;
 	vec2 g=q/size;
-	float expansion=1.+.043*cos(phase*2.);
+	float expansion=1.+.043*cos(phase*2.)+(1.-polish)*.12;
 	if (length(g)>expansion) return PAPER;
 	vec3 c=vec3(.757,.754,.777);
+	if (polish<.01) return c;
+	g/=max(.001,smoothstep(.04,.80,polish));
 	g.x+=.09*sin(phase);
 	float ripple=.083*sin(g.x*7.5+phase*2.+g.y*2.4);
 	g.y+=.14*g.x*sin(phase+.4);
@@ -180,24 +364,64 @@ bool star(vec2 point, vec2 center, float t) {
 }
 
 void fragment() {
-	vec2 pixel=floor(UV*vec2(172.,152.))+.5;
+	vec2 pixel=floor(UV*vec2(172.,journey ? 168. : 152.))+.5;
+	if (offcut_y > -300.) {
+		float y=pixel.y+offcut_y;
+		float alpha=COLOR.a*smoothstep(29.,49.,y)*(1.-smoothstep(178.,199.,y));
+		float rank=fract(dot(floor(pixel),vec2(.75487766,.5698403)));
+		if (rank>=alpha) discard;
+	}
+	if(journey) pixel.y-=16.;
 	vec2 center=CENTER+vec2(0.,2.1*sin(phase*2.+.3));
+	if (workshop) center=CENTER+vec2(0.,feed_offset);
 	vec2 screen=(pixel-center)/scale_px;
-	vec3 col=caustic(pixel);
-	if (dot(screen,screen)<1.93) {
+	vec3 col=workshop ? PAPER : caustic(pixel);
+	bool covered=false;
+	// The blank and its ink outline extend past the finished cut's bounding circle.
+	if (journey || dot(screen,screen)<(carving ? 2.45 : 1.93)) {
 		vec3 dir=view_to_cut*vec3(0.,0.,-1.);
 		vec3 eye=view_to_cut*vec3(screen,3.);
 		vec4 hit=span_of_stone(eye,dir,0.);
-		if (hit.x<=hit.y && hit.z>=0.) {
-			col=crystal(eye+hit.x*dir,dir,int(hit.z));
+		if (hit.x<=hit.y) {
+			covered=true;
+			vec3 p=eye+hit.x*dir;
+			int face=int(hit.z);
+			if (face==-30) {
+				float light=dot(normalize(p.xy),(view_to_cut*vec3(-.65,-.6,.5)).xy);
+				col=ramp[light>.1 ? 6 : (light>-.54 ? 4 : 3)].rgb;
+				if (polish>.95 && light>.39) col=WHITE;
+			} else if (face<=-100) col=unfinished(p,-100-face);
+			else if (face<0) col=crust(p,face);
+			else if (workshop && polish>0.) {
+				// The lap changes finish only. Reuse the original 57 face IDs
+				// for the surface, transmitted light and internal reflections.
+				float gloss=gloss_at(face);
+				if (gloss<=0.) col=matte_cut(p,face);
+				else if (gloss>=1.) col=crystal(p,dir,face);
+				else col=mix(matte_cut(p,face),crystal(p,dir,face),gloss);
+				if (reveal>0. && reveal<1.) {
+					float sweep=dot(screen,vec2(.61,.81))+1.36-2.72*reveal;
+					if (abs(sweep)<.14) col=mix(col,ramp[7].rgb,.58);
+					if (abs(sweep)<.055 || abs(sweep-.225)<.015) col=WHITE;
+				}
+			}
+			else if (polish>=1.) col=crystal(p,dir,face);
+			else if (polish<=0.) col=matte_cut(p,face);
+			else {
+				float front=dot(screen,vec2(.61,.81))+1.49-2.98*polish;
+				col=front>0. ? matte_cut(p,face) : crystal(p,dir,face);
+				if (abs(front)<.17) col=ramp[7].rgb;
+				if (abs(front)<.093 || abs(front-.245)<.014) col=WHITE;
+			}
 		} else {
 			vec4 bigger=span_of_stone(eye,dir,1.07/scale_px);
-			if (bigger.x<=bigger.y) col=INK;
+			if (bigger.x<=bigger.y) { col=INK; covered=true; }
 		}
 	}
 	vec2 offset=floor(pixel)-floor(center);
-	if (star(offset,scale_px*vec2(-.52,-.61),phase+.28) ||
+	if (polish>.61 && (!workshop || reveal>.87) && (star(offset,scale_px*vec2(-.52,-.61),phase+.28) ||
 		star(offset,scale_px*vec2(.63,.37),phase-2.56) ||
-		star(offset,scale_px*vec2(.21,-.28),phase-4.62)) col=WHITE;
+		star(offset,scale_px*vec2(.21,-.28),phase-4.62))) { col=WHITE; covered=true; }
+	if (workshop && !covered) discard;
 	COLOR=vec4(col,1.);
 }

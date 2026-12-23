@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#ece9e3">
+<meta name="robots" content="noindex,nofollow">
+<title>像素宝石工坊</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 28'%3E%3Cpath fill='%23223559' d='M7 1h22l7 9-18 18L0 10z'/%3E%3Cpath fill='%237ec3ef' d='M8 3h20l5 7-15 15L3 10z'/%3E%3Cpath fill='white' d='M11 10l7-7 7 7zm0 1h14l-7 13Z'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+:root{color:#242541;background:#ece9e3;font:16px/1.4 system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+body{margin:0;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+main{position:relative;display:grid;place-items:center;width:100vw;height:100vh;height:100dvh;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:radial-gradient(ellipse at center,#ece9e3 40%,#e3ded4)}
+#studio{display:flex;flex-direction:column;align-items:center;gap:clamp(7px,1.8vh,18px);width:var(--w);background:#ece9e3;box-shadow:0 0 52px 36px #ece9e3}
+canvas{display:block;width:100%;height:auto;aspect-ratio:216/320;outline:none;image-rendering:pixelated;touch-action:none}
+nav{width:91%;display:flex;justify-content:center;gap:12px;padding-top:12px;border-top:2px solid #d1cbc3}
+button{background:#faf8f2;color:#283c60;border:2px solid #334362;border-radius:5px;box-shadow:0 3px 0 #334362;cursor:pointer;font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:1rem;font-weight:600;height:44px;display:flex;justify-content:center;align-items:center;gap:10px}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 #334362}
+button:disabled{opacity:.6}
+#page{flex:1;letter-spacing:.06em}
+#mute{width:48px}
+#mute svg{width:22px;height:22px;fill:currentColor}
+#mute[aria-pressed=true] .on,#mute[aria-pressed=false] .off{display:none}
+#load{position:absolute;inset:0;background:#ece9e3;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:20px;gap:16px}
+#load[hidden]{display:none}
+#mark{width:76px;animation:bob 1.8s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-8px)}}
+strong{font-size:1.38rem;letter-spacing:.12em}
+#info{margin:0;color:#42506b}
+progress{height:10px;width:min(225px,65vw);accent-color:#197a72}
+#retry{padding:0 32px}
+#retry[hidden]{display:none}
+</style>
+</head>
+<body>
+<main id="room">
+<div id="studio">
+<canvas width="216" height="320" id="canvas" tabindex="0" aria-label="像素宝石工坊，轻点凿石，指针进入绿色区域时轻点切削或打磨"></canvas>
+<nav aria-label="试玩控制">
+<button type="button" id="page" disabled>进入完整工坊</button>
+<button type="button" id="mute" disabled aria-label="静音" aria-pressed="false">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9h4l6-5v16l-6-5H2Z"/><g fill="none" stroke="currentColor" stroke-width="2"><path class="on" d="M15 8q4 4 0 8m3-11q7 7 0 14"/><path class="off" d="m15 9 7 7m0-7-7 7"/></g></svg>
+</button>
+</nav>
+</div>
+<div id="load" role="status">
+<svg id="mark" viewBox="0 0 36 28" shape-rendering="crispEdges" aria-hidden="true"><path fill="#223559" d="M7 1h22l7 9-18 18L0 10z"/><path fill="#7ec3ef" d="M8 3h20l5 7-15 15L3 10z"/><path fill="#d4f8ff" d="M8 3h20l-3 7H11Z"/><path fill="#fff" d="M11 10l7-7 7 7zm-8 0 5-7 3 7Z"/><path fill="#4080bd" d="M3 10h8l7 15zm15 15 7-15h8Z"/><path fill="#b8f0ff" d="M11 10h14l-7 15Z"/></svg>
+<strong>像素宝石工坊</strong>
+<progress id="bar" max="100" value="1"></progress>
+<p id="info">正在准备原石…</p>
+<button id="retry" hidden>重新加载</button>
+</div>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const canvas=el("canvas"),room=el("room"),panel=el("studio"),page=el("page"),mute=el("mute");
+function fit(){
+ const style=getComputedStyle(room);
+ const h=room.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-parseFloat(getComputedStyle(panel).rowGap)-64;
+ const w=room.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+ panel.style.setProperty("--w",Math.max(1,Math.floor(Math.min(w,h*216/320,540)))+"px");
+}
+fit(); new ResizeObserver(fit).observe(room);
+const mode=()=>location.hash==="#detail"?"detail":"feed";
+window.gemStart=mode();
+let ready=false;
+window.gemPage=name=>{
+ page.textContent=name==="feed"?"进入完整工坊":"返回推荐流";
+ page.dataset.current=name;
+};
+window.gemReady=()=>{
+ ready=true;
+ el("load").hidden=true;
+ page.disabled=mute.disabled=false;
+ if(mode()!==page.dataset.current)window.gemAction(mode());
+ if(document.hidden)window.gemAction("pause");
+};
+const act=action=>window.gemAction?.(action);
+page.onclick=()=>{
+ if(mode()==="feed"){history.pushState({fromFeed:true},"","#detail");act("detail")}
+ else if(history.state?.fromFeed)history.back();
+ else{history.replaceState(null,"","#feed");act("feed")}
+};
+addEventListener("hashchange",()=>{if(ready && mode()!==page.dataset.current)act(mode())});
+document.addEventListener("visibilitychange",()=>act(document.hidden?"pause":"play"));
+mute.onclick=()=>{
+ const off=mute.getAttribute("aria-pressed")!=="true";
+ mute.setAttribute("aria-pressed",String(off));
+ mute.setAttribute("aria-label",off?"开启声音":"静音");
+ act(off?"mute":"sound");
+};
+el("retry").onclick=()=>location.reload();
+function fail(e){
+ console.error(e);
+ el("bar").hidden=true;el("load").hidden=false;
+ el("info").textContent=location.protocol==="file:"?"请通过服务器地址打开此页面。":"加载失败，请检查网络，或使用支持 WebGL 2 的新版浏览器打开。";
+ el("retry").hidden=false;
+}
+</script>
+<script src="./index.js" onerror="fail('engine')"></script>
+<script>
+(async()=>{
+ if(typeof Engine==="undefined"||typeof DecompressionStream==="undefined"||Engine.getMissingFeatures({threads:false}).length)throw Error("WebGL 2 / WebAssembly");
+ const fetchOriginal=window.fetch.bind(window);
+ // Keep server configuration simple. Both resources are ordinary binary files.
+ window.fetch=async(file,opts)=>{
+  if(file==="index.pck")return fetchOriginal("./assets.bin",opts);
+  if(file!=="index.wasm")return fetchOriginal(file,opts);
+  const response=await fetchOriginal("./runtime.bin",opts);
+  if(!response.ok)throw Error("runtime "+response.status);
+  const stream=response.body.pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream,{headers:{"Content-Type":"application/wasm","Content-Length":"__WASM__"}});
+ };
+ const engine=new Engine({executable:"index",canvas,canvasResizePolicy:0,focusCanvasOnStart:false,
+ fileSizes:{"index.wasm":__WASM__,"index.pck":__PCK__},locale:"zh_CN",persistentPaths:[],args:[],gdextensionLibs:[]});
+ await engine.startGame({onProgress:(n,total)=>{
+  if(total>0)el("bar").value=Math.max(el("bar").value,Math.min(98,n*100/total));
+  if(el("bar").value>89)el("info").textContent="正在点亮工坊…";
+ }});
+ window.fetch=fetchOriginal;
+})().catch(fail);
+</script>
+</body>
+</html>
