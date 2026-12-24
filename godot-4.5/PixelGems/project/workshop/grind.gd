@@ -78,7 +78,7 @@ func _ready() -> void:
 	if get_tree().has_meta("take_diamond"): get_tree().remove_meta("take_diamond")
 	var win := get_window()
 	win.content_scale_size = SIZE
-	win.title = "宝石工坊 · Tab 切换推荐流和详情页"
+	win.title = "像素宝石工坊"
 	if not test_mode and not OS.has_feature("mobile") and not OS.has_feature("web"):
 		var area := DisplayServer.screen_get_usable_rect(win.current_screen)
 		win.size = SIZE * clampi((area.size.y-50)/SIZE.y,1,3)
@@ -111,9 +111,14 @@ func _ready() -> void:
 		browser.gemAction=web_event
 		start_page="detail" if browser.gemStart=="detail" else "feed"
 	show_page(start_page)
-	reset(3)
+	reset(0)
 	if OS.has_feature("web"):
 		await RenderingServer.frame_post_draw
+		if page_name=="feed":
+			taps=clampi(int(JavaScriptBridge.eval("window.openHits || 0")),0,2)*2
+			if taps==4:
+				stage=Stage.LIFT
+				age=0.
 		JavaScriptBridge.eval("window.gemReady && window.gemReady()")
 
 func _web_message(args: Array) -> void:
@@ -147,6 +152,8 @@ func show_page(name: String) -> void:
 
 func reset(gem: int) -> void:
 	kind = gem
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.onMineral && window.onMineral(%d)" % gem)
 	piece = Piece.new(mat,gem)
 	buff = null
 	step = 0
@@ -450,9 +457,10 @@ func refresh() -> void:
 		scale_px=piece.display_size()
 		pos.y+=buff.drop
 	elif stage==Stage.DONE:
-		orientation=piece.presentation(age*TAU/6.)
-		scale_px=piece.display_size()
-		pos.y+=2.*sin(age*2.)
+		var show:=smoothstep(0.,.72,age)
+		orientation=piece.presentation(age*TAU/8.+.45*sin(show*PI))
+		scale_px=piece.display_size()*(1.+.075*show)
+		pos.y+=5.*show+2.*sin(age*2.)-6.*sin(show*PI)
 	if stage in [Stage.FREE,Stage.AIM,Stage.ROUGH,Stage.DONE]: orientation=orbit*orientation
 	if buff!=null:
 		mat.set_shader_parameter("cut_age",buff.gloss)

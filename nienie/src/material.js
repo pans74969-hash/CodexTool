@@ -30,7 +30,8 @@ const loose = () =>
   brokenAt === null
     ? [...legVertices, ...chips, ...limbs]
     : [...cells, ...solidVertices, ...chips, ...limbs];
-const hardParts = () => (brokenAt === null ? [...chips, ...limbs] : [...cells, ...chips, ...limbs]);
+const hardParts = () =>
+  brokenAt === null ? [...chips, ...limbs] : [...cells, ...chips, ...limbs];
 const physical = (x, y, kind) => ({
   x,
   y,
@@ -51,7 +52,8 @@ function makeShell() {
     for (let i = -5; i <= 5; i++) {
       const x = cx + 19 * (i + range(-0.43, 0.43)),
         y = cy + 19 * (j + range(-0.43, 0.43));
-      if (Math.hypot(x - cx, y - cy) < radius + 5) seeds.push(physical(x, y, "shell"));
+      if (Math.hypot(x - cx, y - cy) < radius + 5)
+        seeds.push(physical(x, y, "shell"));
     }
   for (const a of seeds) {
     let poly = [
@@ -75,7 +77,10 @@ function makeShell() {
           e = side(w);
         if (s <= 0) next.push(v);
         if (s > 0 !== e > 0)
-          next.push([mix(v[0], w[0], s / (s - e)), mix(v[1], w[1], s / (s - e))]);
+          next.push([
+            mix(v[0], w[0], s / (s - e)),
+            mix(v[1], w[1], s / (s - e)),
+          ]);
       }
       poly = next;
     }
@@ -91,7 +96,10 @@ function makeShell() {
           e = (w[0] - cx) * nx + (w[1] - cy) * ny - 1;
         if (s <= 0) next.push(v);
         if (s > 0 !== e > 0)
-          next.push([mix(v[0], w[0], s / (s - e)), mix(v[1], w[1], s / (s - e))]);
+          next.push([
+            mix(v[0], w[0], s / (s - e)),
+            mix(v[1], w[1], s / (s - e)),
+          ]);
       }
       poly = next;
     }
@@ -146,6 +154,7 @@ function init(value) {
     anchor.eye = true;
   }
   brokenAt = null;
+  resetRoe();
   splitCount = folds = 0;
   rebound = 0;
   dirty = true;
@@ -164,7 +173,12 @@ function burstTile(a, x, y, force) {
   a.baked = true;
   a.restTilt = a.spin * 0.52;
   const kick = travel * (1.23 - 0.4 * a.scale);
-  breakImpulse(a, Math.cos(t) * kick, Math.sin(t) * kick, force > 0.5 ? hop * force : 0);
+  breakImpulse(
+    a,
+    Math.cos(t) * kick,
+    Math.sin(t) * kick,
+    force > 0.5 ? hop * force : 0,
+  );
   a.sink = a.eye ? 0.4 : range(0.27, 0.9);
   a.embedded = a.sink > 0.41;
   if (chips.length < 128) {
@@ -194,11 +208,15 @@ function smash(p, force = 1) {
   for (const a of cells) {
     let d = distance(p, a);
     let theta = Math.atan2(a.y - p.y, a.x - p.x);
-    if (!a.dead && d < (first ? 58 : 35) + 16 * Math.sin(5 * theta) + range(-11, 10)) {
+    if (
+      !a.dead &&
+      d < (first ? 58 : 35) + 16 * Math.sin(5 * theta) + range(-11, 10)
+    ) {
       burstTile(a, p.x, p.y, first ? force : Math.min(force, 0.34));
       n++;
     }
   }
+  ventRoe(p, first);
   pressDough(p);
   if (first) {
     // A crushed yolk patch and its orange rim travel with the pressed skin.
@@ -255,7 +273,8 @@ function grab(points) {
     fractured: false,
     opened: false,
     trapped:
-      brokenAt !== null && points.every((q) => bodySolid.vertices.some((p) => distance(q, p) < 32)),
+      brokenAt !== null &&
+      points.every((q) => bodySolid.vertices.some((p) => distance(q, p) < 32)),
   };
   if (pair.trapped && d > 100 && bodySolid.cut) {
     pair.opened = true;
@@ -267,10 +286,17 @@ function grab(points) {
     p.owner = d0 < d1 ? 0 : 1;
     const limb = p.kind === "limb";
     if (limb) {
-      p.weight = p.sections ? 0 : clamp(1 - d / 213) * 0.21 + clamp(1 - d / 82) * 0.61;
+      p.weight = p.sections
+        ? 0
+        : clamp(1 - d / 213) * 0.21 + clamp(1 - d / 82) * 0.61;
     } else {
       p.weight = clamp((177 - d) / 92);
-      p.weight *= p.kind === "crumb" ? range(0.15, 0.96) : p.dead && !p.eye ? range(0.67, 1) : 1;
+      p.weight *=
+        p.kind === "crumb"
+          ? range(0.15, 0.96)
+          : p.dead && !p.eye
+            ? range(0.67, 1)
+            : 1;
     }
     p.stretch = 0.67;
   }
@@ -286,21 +312,34 @@ function startTear(a, b) {
   for (const p of hardParts()) {
     const along = (p.x - mx) * ux + (p.y - my) * uy;
     const lateral = -(p.x - mx) * uy + (p.y - my) * ux;
-    const side = along + 13 * Math.sin(lateral * 0.077 + folds * 2) + 6 * Math.sin(lateral * 0.16);
+    const side =
+      along +
+      13 * Math.sin(lateral * 0.077 + folds * 2) +
+      6 * Math.sin(lateral * 0.16);
     p.stretch = clamp(
-      0.33 + 0.0056 * Math.abs(along) + 0.098 * Math.sin(lateral * 0.102 + folds),
+      0.33 +
+        0.0056 * Math.abs(along) +
+        0.098 * Math.sin(lateral * 0.102 + folds),
       0.24,
       0.83,
     );
-    if (p.kind === "shell" || p.kind === "crumb") p.stretch = 0.26 + p.stretch * 0.51;
+    if (p.kind === "shell" || p.kind === "crumb")
+      p.stretch = 0.26 + p.stretch * 0.51;
     if (p.weight > 0) p.owner = side < 0 ? 0 : 1;
-    if (p.kind === "shell" && !p.dead && p.weight > 0.1 && Math.abs(side) < 18 + p.depth * 23)
+    if (
+      p.kind === "shell" &&
+      !p.dead &&
+      p.weight > 0.1 &&
+      Math.abs(side) < 18 + p.depth * 23
+    )
       burstTile(p, mx, my, 0.35);
   }
   pair.opened = true;
   pair.trapped =
-    brokenAt !== null && grips.every((g) => bodySolid.vertices.some((p) => distance(g, p) < 43));
+    brokenAt !== null &&
+    grips.every((g) => bodySolid.vertices.some((p) => distance(g, p) < 43));
   catchPair();
+  markRoePull();
   splitCount++;
   fx("squish", 0.63);
   motion = 520;
@@ -322,13 +361,15 @@ function imprint(b, x, y, ux, uy, amount) {
 }
 function pressDough(first, second) {
   for (const b of filling()) {
-    const p = second && distance(b, second) < distance(b, first) ? second : first;
+    const p =
+      second && distance(b, second) < distance(b, first) ? second : first;
     imprint(b, b.x - p.x, b.y - p.y, 0, 0, 1);
   }
   motion = Math.max(motion, 70);
   dirty = true;
 }
 function fold() {
+  foldRoe();
   folds++;
   if (pair.trapped) {
     bodySolid.cut = false;
@@ -366,7 +407,8 @@ function shearFilm(g, dx, dy, speed) {
 function gripLocal(g) {
   g.onLeg =
     brokenAt === null ||
-    (legVertices.some((p) => distance(g, p) < 15) && !solidContains(bodySolid, g));
+    (legVertices.some((p) => distance(g, p) < 15) &&
+      !solidContains(bodySolid, g));
   catchPatch(g);
   for (const p of loose()) {
     p.owner = 0;
@@ -379,7 +421,8 @@ function pullLocal(material, g, dx, dy, speed) {
   const s = Math.hypot(dx, dy);
   if (s < 0.00001) return;
   const transfer =
-    (0.2 + 0.78 * shearFilm(g, dx, dy, speed)) * (g.onLeg ? (brokenAt === null ? 0.81 : 1) : 1);
+    (0.2 + 0.78 * shearFilm(g, dx, dy, speed)) *
+    (g.onLeg ? (brokenAt === null ? 0.81 : 1) : 1);
   const lag = Math.hypot(g.x - g.padX, g.y - g.padY);
   g.hold = Math.min(g.hold ?? 1, clamp((48 - lag) / 25));
   const mx = g.padX + 0.5 * dx * transfer,
@@ -394,7 +437,15 @@ function pullLocal(material, g, dx, dy, speed) {
     }
     const x = p.x - mx,
       y = p.y - my;
-    queueShard(p, x, y, dx * transfer, dy * transfer, (p.grip || 0) * g.hold, false);
+    queueShard(
+      p,
+      x,
+      y,
+      dx * transfer,
+      dy * transfer,
+      (p.grip || 0) * g.hold,
+      false,
+    );
   }
   g.x += dx;
   g.y += dy;
@@ -410,9 +461,13 @@ function pullLocal(material, g, dx, dy, speed) {
 }
 function drag(points) {
   if (!grips.length || grips.length !== points.length) return;
-  const delta = points.map((p, i) => ({ x: p.x - grips[i].x, y: p.y - grips[i].y }));
+  const delta = points.map((p, i) => ({
+    x: p.x - grips[i].x,
+    y: p.y - grips[i].y,
+  }));
   const span = Math.max(...delta.map((v) => Math.hypot(v.x, v.y)));
   if (span < 0.01) return;
+  kneadRoe(points, delta);
   const steps = Math.ceil(span / 7);
   let material = hardParts();
   // A coalesced input can cross an entire thin leg in a single event.
@@ -427,7 +482,13 @@ function drag(points) {
   }
   if (!pair) {
     for (let i = 0; i < steps; i++) {
-      pullLocal(material, grips[0], delta[0].x / steps, delta[0].y / steps, span);
+      pullLocal(
+        material,
+        grips[0],
+        delta[0].x / steps,
+        delta[0].y / steps,
+        span,
+      );
       crossLegs();
     }
     dirty = true;
@@ -437,12 +498,18 @@ function drag(points) {
   // Opposing fingers trap more material than two pads sliding together.
   const speeds = delta.map((v) => Math.hypot(v.x, v.y));
   const opposition = clamp(
-    Math.hypot(delta[0].x - delta[1].x, delta[0].y - delta[1].y) / (speeds[0] + speeds[1]),
+    Math.hypot(delta[0].x - delta[1].x, delta[0].y - delta[1].y) /
+      (speeds[0] + speeds[1]),
   );
   for (let k = 0; k < steps; k++) {
     const prevSpan = distance(...grips);
     for (let i = 0; i < grips.length; i++) {
-      const slide = shearFilm(grips[i], delta[i].x / steps, delta[i].y / steps, speeds[i]);
+      const slide = shearFilm(
+        grips[i],
+        delta[i].x / steps,
+        delta[i].y / steps,
+        speeds[i],
+      );
       grips[i].traction = mix(slide * 0.73, 0.48 + 0.42 * slide, opposition);
       rubSolids(
         grips[i],
@@ -458,9 +525,19 @@ function drag(points) {
       const d = distance(...grips);
       pair.peak = Math.max(d, pair.peak);
       pair.start = Math.min(pair.start, d);
-      if (!pair.opened && d > prevSpan && d > Math.max(62, pair.start + 8)) startTear(...grips);
-      pullSolid(d, (d - prevSpan) * 0.5 * (grips[0].traction + grips[1].traction));
-      if (pair.opened && (pair.peak > 92 || bodySolid.cut) && d < 65 && d < prevSpan) fold();
+      if (!pair.opened && d > prevSpan && d > Math.max(62, pair.start + 8))
+        startTear(...grips);
+      pullSolid(
+        d,
+        (d - prevSpan) * 0.5 * (grips[0].traction + grips[1].traction),
+      );
+      if (
+        pair.opened &&
+        (pair.peak > 92 || bodySolid.cut) &&
+        d < 65 &&
+        d < prevSpan
+      )
+        fold();
     }
     for (const p of material) {
       if (isShard(p)) {
@@ -500,17 +577,26 @@ function drag(points) {
       if (!reach) continue;
       w *= reach;
       {
-        const twist = ((p.x - g.x) * dy - (p.y - g.y) * dx) / Math.max(42, dist);
-        p.angle += w * (twist * (limb ? 0.003 : 0.009) + s * p.spin * (limb ? 0.004 : 0.008));
+        const twist =
+          ((p.x - g.x) * dy - (p.y - g.y) * dx) / Math.max(42, dist);
+        p.angle +=
+          w *
+          (twist * (limb ? 0.003 : 0.009) +
+            s * p.spin * (limb ? 0.004 : 0.008));
       }
       p.x += dx * w;
       p.y += dy * w;
       if (!limb && p.weight > 0.1) {
-        const toward = clamp((dist - 21) / 100) * 0.00055 * s * p.weight * reach;
+        const toward =
+          clamp((dist - 21) / 100) * 0.00055 * s * p.weight * reach;
         p.x += (g.x - p.x) * toward;
         p.y += (g.y - p.y) * toward;
       }
-      if (p.kind === "shell" && !p.dead && Math.hypot(p.x - p.ox, p.y - p.oy) > 25 + 32 * p.depth) {
+      if (
+        p.kind === "shell" &&
+        !p.dead &&
+        Math.hypot(p.x - p.ox, p.y - p.oy) > 25 + 32 * p.depth
+      ) {
         burstTile(p, g.x, g.y, 0.13);
       }
       clampPoint(p);
@@ -560,9 +646,15 @@ function advance() {
   return active;
 }
 function release() {
+  if (roe.strings.length) roe.life = Math.max(roe.life, 420);
   if (grips.length) {
     for (const p of filling()) p.grip = 0;
-    releasedFilm = grips.map(({ x, y, shearX, shearY }) => ({ x, y, shearX, shearY }));
+    releasedFilm = grips.map(({ x, y, shearX, shearY }) => ({
+      x,
+      y,
+      shearX,
+      shearY,
+    }));
     rebound = 420;
   }
   pair = null;

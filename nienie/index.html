@@ -262,7 +262,8 @@ const loose = () =>
   brokenAt === null
     ? [...legVertices, ...chips, ...limbs]
     : [...cells, ...solidVertices, ...chips, ...limbs];
-const hardParts = () => (brokenAt === null ? [...chips, ...limbs] : [...cells, ...chips, ...limbs]);
+const hardParts = () =>
+  brokenAt === null ? [...chips, ...limbs] : [...cells, ...chips, ...limbs];
 const physical = (x, y, kind) => ({
   x,
   y,
@@ -283,7 +284,8 @@ function makeShell() {
     for (let i = -5; i <= 5; i++) {
       const x = cx + 19 * (i + range(-0.43, 0.43)),
         y = cy + 19 * (j + range(-0.43, 0.43));
-      if (Math.hypot(x - cx, y - cy) < radius + 5) seeds.push(physical(x, y, "shell"));
+      if (Math.hypot(x - cx, y - cy) < radius + 5)
+        seeds.push(physical(x, y, "shell"));
     }
   for (const a of seeds) {
     let poly = [
@@ -307,7 +309,10 @@ function makeShell() {
           e = side(w);
         if (s <= 0) next.push(v);
         if (s > 0 !== e > 0)
-          next.push([mix(v[0], w[0], s / (s - e)), mix(v[1], w[1], s / (s - e))]);
+          next.push([
+            mix(v[0], w[0], s / (s - e)),
+            mix(v[1], w[1], s / (s - e)),
+          ]);
       }
       poly = next;
     }
@@ -323,7 +328,10 @@ function makeShell() {
           e = (w[0] - cx) * nx + (w[1] - cy) * ny - 1;
         if (s <= 0) next.push(v);
         if (s > 0 !== e > 0)
-          next.push([mix(v[0], w[0], s / (s - e)), mix(v[1], w[1], s / (s - e))]);
+          next.push([
+            mix(v[0], w[0], s / (s - e)),
+            mix(v[1], w[1], s / (s - e)),
+          ]);
       }
       poly = next;
     }
@@ -378,6 +386,7 @@ function init(value) {
     anchor.eye = true;
   }
   brokenAt = null;
+  resetRoe();
   splitCount = folds = 0;
   rebound = 0;
   dirty = true;
@@ -396,7 +405,12 @@ function burstTile(a, x, y, force) {
   a.baked = true;
   a.restTilt = a.spin * 0.52;
   const kick = travel * (1.23 - 0.4 * a.scale);
-  breakImpulse(a, Math.cos(t) * kick, Math.sin(t) * kick, force > 0.5 ? hop * force : 0);
+  breakImpulse(
+    a,
+    Math.cos(t) * kick,
+    Math.sin(t) * kick,
+    force > 0.5 ? hop * force : 0,
+  );
   a.sink = a.eye ? 0.4 : range(0.27, 0.9);
   a.embedded = a.sink > 0.41;
   if (chips.length < 128) {
@@ -426,11 +440,15 @@ function smash(p, force = 1) {
   for (const a of cells) {
     let d = distance(p, a);
     let theta = Math.atan2(a.y - p.y, a.x - p.x);
-    if (!a.dead && d < (first ? 58 : 35) + 16 * Math.sin(5 * theta) + range(-11, 10)) {
+    if (
+      !a.dead &&
+      d < (first ? 58 : 35) + 16 * Math.sin(5 * theta) + range(-11, 10)
+    ) {
       burstTile(a, p.x, p.y, first ? force : Math.min(force, 0.34));
       n++;
     }
   }
+  ventRoe(p, first);
   pressDough(p);
   if (first) {
     // A crushed yolk patch and its orange rim travel with the pressed skin.
@@ -487,7 +505,8 @@ function grab(points) {
     fractured: false,
     opened: false,
     trapped:
-      brokenAt !== null && points.every((q) => bodySolid.vertices.some((p) => distance(q, p) < 32)),
+      brokenAt !== null &&
+      points.every((q) => bodySolid.vertices.some((p) => distance(q, p) < 32)),
   };
   if (pair.trapped && d > 100 && bodySolid.cut) {
     pair.opened = true;
@@ -499,10 +518,17 @@ function grab(points) {
     p.owner = d0 < d1 ? 0 : 1;
     const limb = p.kind === "limb";
     if (limb) {
-      p.weight = p.sections ? 0 : clamp(1 - d / 213) * 0.21 + clamp(1 - d / 82) * 0.61;
+      p.weight = p.sections
+        ? 0
+        : clamp(1 - d / 213) * 0.21 + clamp(1 - d / 82) * 0.61;
     } else {
       p.weight = clamp((177 - d) / 92);
-      p.weight *= p.kind === "crumb" ? range(0.15, 0.96) : p.dead && !p.eye ? range(0.67, 1) : 1;
+      p.weight *=
+        p.kind === "crumb"
+          ? range(0.15, 0.96)
+          : p.dead && !p.eye
+            ? range(0.67, 1)
+            : 1;
     }
     p.stretch = 0.67;
   }
@@ -518,21 +544,34 @@ function startTear(a, b) {
   for (const p of hardParts()) {
     const along = (p.x - mx) * ux + (p.y - my) * uy;
     const lateral = -(p.x - mx) * uy + (p.y - my) * ux;
-    const side = along + 13 * Math.sin(lateral * 0.077 + folds * 2) + 6 * Math.sin(lateral * 0.16);
+    const side =
+      along +
+      13 * Math.sin(lateral * 0.077 + folds * 2) +
+      6 * Math.sin(lateral * 0.16);
     p.stretch = clamp(
-      0.33 + 0.0056 * Math.abs(along) + 0.098 * Math.sin(lateral * 0.102 + folds),
+      0.33 +
+        0.0056 * Math.abs(along) +
+        0.098 * Math.sin(lateral * 0.102 + folds),
       0.24,
       0.83,
     );
-    if (p.kind === "shell" || p.kind === "crumb") p.stretch = 0.26 + p.stretch * 0.51;
+    if (p.kind === "shell" || p.kind === "crumb")
+      p.stretch = 0.26 + p.stretch * 0.51;
     if (p.weight > 0) p.owner = side < 0 ? 0 : 1;
-    if (p.kind === "shell" && !p.dead && p.weight > 0.1 && Math.abs(side) < 18 + p.depth * 23)
+    if (
+      p.kind === "shell" &&
+      !p.dead &&
+      p.weight > 0.1 &&
+      Math.abs(side) < 18 + p.depth * 23
+    )
       burstTile(p, mx, my, 0.35);
   }
   pair.opened = true;
   pair.trapped =
-    brokenAt !== null && grips.every((g) => bodySolid.vertices.some((p) => distance(g, p) < 43));
+    brokenAt !== null &&
+    grips.every((g) => bodySolid.vertices.some((p) => distance(g, p) < 43));
   catchPair();
+  markRoePull();
   splitCount++;
   fx("squish", 0.63);
   motion = 520;
@@ -554,13 +593,15 @@ function imprint(b, x, y, ux, uy, amount) {
 }
 function pressDough(first, second) {
   for (const b of filling()) {
-    const p = second && distance(b, second) < distance(b, first) ? second : first;
+    const p =
+      second && distance(b, second) < distance(b, first) ? second : first;
     imprint(b, b.x - p.x, b.y - p.y, 0, 0, 1);
   }
   motion = Math.max(motion, 70);
   dirty = true;
 }
 function fold() {
+  foldRoe();
   folds++;
   if (pair.trapped) {
     bodySolid.cut = false;
@@ -598,7 +639,8 @@ function shearFilm(g, dx, dy, speed) {
 function gripLocal(g) {
   g.onLeg =
     brokenAt === null ||
-    (legVertices.some((p) => distance(g, p) < 15) && !solidContains(bodySolid, g));
+    (legVertices.some((p) => distance(g, p) < 15) &&
+      !solidContains(bodySolid, g));
   catchPatch(g);
   for (const p of loose()) {
     p.owner = 0;
@@ -611,7 +653,8 @@ function pullLocal(material, g, dx, dy, speed) {
   const s = Math.hypot(dx, dy);
   if (s < 0.00001) return;
   const transfer =
-    (0.2 + 0.78 * shearFilm(g, dx, dy, speed)) * (g.onLeg ? (brokenAt === null ? 0.81 : 1) : 1);
+    (0.2 + 0.78 * shearFilm(g, dx, dy, speed)) *
+    (g.onLeg ? (brokenAt === null ? 0.81 : 1) : 1);
   const lag = Math.hypot(g.x - g.padX, g.y - g.padY);
   g.hold = Math.min(g.hold ?? 1, clamp((48 - lag) / 25));
   const mx = g.padX + 0.5 * dx * transfer,
@@ -626,7 +669,15 @@ function pullLocal(material, g, dx, dy, speed) {
     }
     const x = p.x - mx,
       y = p.y - my;
-    queueShard(p, x, y, dx * transfer, dy * transfer, (p.grip || 0) * g.hold, false);
+    queueShard(
+      p,
+      x,
+      y,
+      dx * transfer,
+      dy * transfer,
+      (p.grip || 0) * g.hold,
+      false,
+    );
   }
   g.x += dx;
   g.y += dy;
@@ -642,9 +693,13 @@ function pullLocal(material, g, dx, dy, speed) {
 }
 function drag(points) {
   if (!grips.length || grips.length !== points.length) return;
-  const delta = points.map((p, i) => ({ x: p.x - grips[i].x, y: p.y - grips[i].y }));
+  const delta = points.map((p, i) => ({
+    x: p.x - grips[i].x,
+    y: p.y - grips[i].y,
+  }));
   const span = Math.max(...delta.map((v) => Math.hypot(v.x, v.y)));
   if (span < 0.01) return;
+  kneadRoe(points, delta);
   const steps = Math.ceil(span / 7);
   let material = hardParts();
   // A coalesced input can cross an entire thin leg in a single event.
@@ -659,7 +714,13 @@ function drag(points) {
   }
   if (!pair) {
     for (let i = 0; i < steps; i++) {
-      pullLocal(material, grips[0], delta[0].x / steps, delta[0].y / steps, span);
+      pullLocal(
+        material,
+        grips[0],
+        delta[0].x / steps,
+        delta[0].y / steps,
+        span,
+      );
       crossLegs();
     }
     dirty = true;
@@ -669,12 +730,18 @@ function drag(points) {
   // Opposing fingers trap more material than two pads sliding together.
   const speeds = delta.map((v) => Math.hypot(v.x, v.y));
   const opposition = clamp(
-    Math.hypot(delta[0].x - delta[1].x, delta[0].y - delta[1].y) / (speeds[0] + speeds[1]),
+    Math.hypot(delta[0].x - delta[1].x, delta[0].y - delta[1].y) /
+      (speeds[0] + speeds[1]),
   );
   for (let k = 0; k < steps; k++) {
     const prevSpan = distance(...grips);
     for (let i = 0; i < grips.length; i++) {
-      const slide = shearFilm(grips[i], delta[i].x / steps, delta[i].y / steps, speeds[i]);
+      const slide = shearFilm(
+        grips[i],
+        delta[i].x / steps,
+        delta[i].y / steps,
+        speeds[i],
+      );
       grips[i].traction = mix(slide * 0.73, 0.48 + 0.42 * slide, opposition);
       rubSolids(
         grips[i],
@@ -690,9 +757,19 @@ function drag(points) {
       const d = distance(...grips);
       pair.peak = Math.max(d, pair.peak);
       pair.start = Math.min(pair.start, d);
-      if (!pair.opened && d > prevSpan && d > Math.max(62, pair.start + 8)) startTear(...grips);
-      pullSolid(d, (d - prevSpan) * 0.5 * (grips[0].traction + grips[1].traction));
-      if (pair.opened && (pair.peak > 92 || bodySolid.cut) && d < 65 && d < prevSpan) fold();
+      if (!pair.opened && d > prevSpan && d > Math.max(62, pair.start + 8))
+        startTear(...grips);
+      pullSolid(
+        d,
+        (d - prevSpan) * 0.5 * (grips[0].traction + grips[1].traction),
+      );
+      if (
+        pair.opened &&
+        (pair.peak > 92 || bodySolid.cut) &&
+        d < 65 &&
+        d < prevSpan
+      )
+        fold();
     }
     for (const p of material) {
       if (isShard(p)) {
@@ -732,17 +809,26 @@ function drag(points) {
       if (!reach) continue;
       w *= reach;
       {
-        const twist = ((p.x - g.x) * dy - (p.y - g.y) * dx) / Math.max(42, dist);
-        p.angle += w * (twist * (limb ? 0.003 : 0.009) + s * p.spin * (limb ? 0.004 : 0.008));
+        const twist =
+          ((p.x - g.x) * dy - (p.y - g.y) * dx) / Math.max(42, dist);
+        p.angle +=
+          w *
+          (twist * (limb ? 0.003 : 0.009) +
+            s * p.spin * (limb ? 0.004 : 0.008));
       }
       p.x += dx * w;
       p.y += dy * w;
       if (!limb && p.weight > 0.1) {
-        const toward = clamp((dist - 21) / 100) * 0.00055 * s * p.weight * reach;
+        const toward =
+          clamp((dist - 21) / 100) * 0.00055 * s * p.weight * reach;
         p.x += (g.x - p.x) * toward;
         p.y += (g.y - p.y) * toward;
       }
-      if (p.kind === "shell" && !p.dead && Math.hypot(p.x - p.ox, p.y - p.oy) > 25 + 32 * p.depth) {
+      if (
+        p.kind === "shell" &&
+        !p.dead &&
+        Math.hypot(p.x - p.ox, p.y - p.oy) > 25 + 32 * p.depth
+      ) {
         burstTile(p, g.x, g.y, 0.13);
       }
       clampPoint(p);
@@ -792,9 +878,15 @@ function advance() {
   return active;
 }
 function release() {
+  if (roe.strings.length) roe.life = Math.max(roe.life, 420);
   if (grips.length) {
     for (const p of filling()) p.grip = 0;
-    releasedFilm = grips.map(({ x, y, shearX, shearY }) => ({ x, y, shearX, shearY }));
+    releasedFilm = grips.map(({ x, y, shearX, shearY }) => ({
+      x,
+      y,
+      shearX,
+      shearY,
+    }));
     rebound = 420;
   }
   pair = null;
@@ -1356,7 +1448,16 @@ let blocks, bodySolid, seams;
 const exposed = (m) => m.leg || brokenAt !== null;
 const easeContact = (t) => t * t * (3 - 2 * t);
 function newBlock(x, y, leg) {
-  const m = { x, y, leg, vertices: [], edges: [], changed: false, cut: false, splits: 0 };
+  const m = {
+    x,
+    y,
+    leg,
+    vertices: [],
+    edges: [],
+    changed: false,
+    cut: false,
+    splits: 0,
+  };
   blocks.push(m);
   return m;
 }
@@ -1366,6 +1467,7 @@ function addMaterial(m, x, y, u, v, r, mass) {
   Object.assign(p, {
     leg,
     block: m,
+    gold: 0,
     contacts: 0,
     blend: 0,
     id: solidVertices.length,
@@ -1399,7 +1501,9 @@ function addMaterial(m, x, y, u, v, r, mass) {
   const roll =
     0.026 * Math.sin(0.084 * v + 0.026 * u + 1.4 * Math.sin(0.055 * u)) +
     0.018 * Math.sin(0.091 * u - 0.038 * v);
-  p.restHeight = (leg ? 0.53 : 0.67) * (0.22 + 0.44 * rim + 0.34 * (1 - r * r)) + 0.74 * rim * roll;
+  p.restHeight =
+    (leg ? 0.53 : 0.67) * (0.22 + 0.44 * rim + 0.34 * (1 - r * r)) +
+    0.74 * rim * roll;
   p.height = p.restHeight;
   p.baseX = p.prevX = p.x;
   p.baseY = p.prevY = p.y;
@@ -1462,7 +1566,9 @@ function makeSolid(cx0, cy0, rx, ry) {
   const add = (t, r) => {
     const bulge =
       1 +
-      (0.057 * Math.sin(3 * t + 0.2) + 0.024 * Math.cos(2 * t - 0.65) + 0.028 * Math.cos(5 * t)) *
+      (0.057 * Math.sin(3 * t + 0.2) +
+        0.024 * Math.cos(2 * t - 0.65) +
+        0.028 * Math.cos(5 * t)) *
         r;
     const u = rx * r * bulge * Math.cos(t),
       v = ry * r * bulge * Math.sin(t);
@@ -1472,7 +1578,9 @@ function makeSolid(cx0, cy0, rx, ry) {
   let inner = [add(0, 0)];
   for (let k = 1; k <= rings; k++) {
     const n = 12 * k,
-      outer = Array.from({ length: n }, (_, i) => add((tau * i) / n, k / rings));
+      outer = Array.from({ length: n }, (_, i) =>
+        add((tau * i) / n, k / rings),
+      );
     let i = 0,
       j = 0;
     const l = inner.length;
@@ -1515,7 +1623,8 @@ function solidContains(m, q) {
   for (const p of m.vertices)
     if (
       (p.x - q.x) ** 2 + (p.y - q.y) ** 2 < 15 * 15 ||
-      (p.mixDepth < 0.65 && (p.baseX - q.x) ** 2 + (p.baseY - q.y) ** 2 < 10 * 10)
+      (p.mixDepth < 0.65 &&
+        (p.baseX - q.x) ** 2 + (p.baseY - q.y) ** 2 < 10 * 10)
     )
       return true;
   return false;
@@ -1586,7 +1695,11 @@ function rubSolids(g, dx, dy, paired) {
           const baseContact = clamp(1 - (bx * bx + by * by) / (36 * 36));
           if (baseContact > 0) {
             const k = (pair ? 0.61 : 0.28) * baseContact * baseContact;
-            p.baseDent = mix(p.baseDent || 0, baseContact * baseContact, amount);
+            p.baseDent = mix(
+              p.baseDent || 0,
+              baseContact * baseContact,
+              amount,
+            );
             p.baseFold = mix(
               p.baseFold || 0,
               clamp((bx * ux + by * uy) / 18) * baseContact,
@@ -1606,12 +1719,17 @@ function rubSolids(g, dx, dy, paired) {
         if (pin > 0) {
           const ex = p.grabOriginX + mx - g.startX - p.x,
             ey = p.grabOriginY + my - g.startY - p.y;
-          const adjust = Math.min(0.18, (0.16 * step) / (Math.hypot(ex, ey) + 0.001));
+          const adjust = Math.min(
+            0.18,
+            (0.16 * step) / (Math.hypot(ex, ey) + 0.001),
+          );
           vx = mix(vx, dx + adjust * ex, pin);
           vy = mix(vy, dy + adjust * ey, pin);
         }
         // Compressed material rolls outward alongside the moving thumb.
-        const rim = !paired ? step * 0.13 * t * clamp((along + 12) / 22) * (1 - pin) : 0;
+        const rim = !paired
+          ? step * 0.13 * t * clamp((along + 12) / 22) * (1 - pin)
+          : 0;
         p.x += vx - (uy * rim * cross) / 17;
         p.y += vy + (ux * rim * cross) / 17;
         p.load = Math.max(p.load, local, pin);
@@ -1693,7 +1811,10 @@ function settleSolid(vertices, groups) {
       p.fromY = p.y;
       const dx = p.x - g.padX,
         dy = p.y - g.padY;
-      p.mobility = Math.max(p.load, easeContact(clamp((60 - Math.sqrt(dx * dx + dy * dy)) / 27)));
+      p.mobility = Math.max(
+        p.load,
+        easeContact(clamp((60 - Math.sqrt(dx * dx + dy * dy)) / 27)),
+      );
     }
   }
   for (let pass = 0; pass < 3; pass++) {
@@ -1738,7 +1859,16 @@ function settleSolid(vertices, groups) {
           a.hue -= dye;
           b.hue += dye;
         }
-        const target = clamp(d, e.rest * 0.74, e.rest * (opposed ? 1.12 : 1.36));
+        if (pass === 0 && (a.gold || b.gold)) {
+          const transfer = (a.gold - b.gold) * 0.053 * clamp(Math.max(a.load, b.load));
+          a.gold -= transfer;
+          b.gold += transfer;
+        }
+        const target = clamp(
+          d,
+          e.rest * 0.74,
+          e.rest * (opposed ? 1.12 : 1.36),
+        );
         if (d === target) continue;
         const gripStrength = pair ? 0.79 : 0.975;
         const wa = 1 - gripStrength * a.load,
@@ -1748,7 +1878,12 @@ function settleSolid(vertices, groups) {
         a.y += wa * k * dy;
         b.x -= wb * k * dx;
         b.y -= wb * k * dy;
-        if (pass === 0) e.rest = clamp(mix(e.rest, d, 0.04), 0.78 * e.original, 1.27 * e.original);
+        if (pass === 0)
+          e.rest = clamp(
+            mix(e.rest, d, 0.04),
+            0.78 * e.original,
+            1.27 * e.original,
+          );
       }
       m.edges.length = keep;
     }
@@ -1777,7 +1912,9 @@ function settleSolid(vertices, groups) {
     recordMotion(p.prevX, p.prevY, dx, dy);
     const travel = Math.sqrt(dx * dx + dy * dy);
     p.mixDepth = clamp(
-      p.mixDepth + travel * (pair ? 0.008 : 0.0012) + (opening ? 0.23 * clamp(travel + 0.11) : 0),
+      p.mixDepth +
+        travel * (pair ? 0.008 : 0.0012) +
+        (opening ? 0.23 * clamp(travel + 0.11) : 0),
     );
     const drag = 0.06 + 0.94 * p.mixDepth * p.mixDepth;
     const catchUp = clamp(travel * 0.16 * p.mixDepth ** 4);
@@ -1799,7 +1936,11 @@ function solve() {
   }
   for (const p of vertices) {
     p.height = clamp(
-      0.32 + 0.495 * p.restHeight - 0.32 * p.dent + 0.27 * p.ridge + 0.255 * p.crease,
+      0.32 +
+        0.495 * p.restHeight -
+        0.32 * p.dent +
+        0.27 * p.ridge +
+        0.255 * p.crease,
       0.16,
       0.91,
     );
@@ -1813,8 +1954,20 @@ function depositDough(emit) {
     if (p.leg) {
       // Keep bends, claws and tapered tips distinct even when two legs are close.
       const r = 10 + 4 * p.blend;
-      const color = mix(0.095 + 0.19 * p.hue + 0.145 * p.roe, 0.15 + 0.4 * p.hue, p.blend);
-      emit(p.x, p.y - 0.65 - 1.8 * p.blend, p.mass * (100 / (r * r)), p.height, color, p.dent, r);
+      const color = mix(
+        0.095 + 0.19 * p.hue + 0.145 * p.roe,
+        0.15 + 0.4 * p.hue,
+        p.blend,
+      );
+      emit(
+        p.x,
+        p.y - 0.65 - 1.8 * p.blend,
+        p.mass * (100 / (r * r)),
+        p.height,
+        color,
+        p.dent,
+        r,
+      );
       continue;
     }
     const base = 0.51 * (1 - p.mixDepth);
@@ -1829,14 +1982,320 @@ function depositDough(emit) {
         p.baseX,
         p.baseY - 1,
         base * p.mass,
-        0.56 - 0.11 * p.dent - 0.24 * (p.baseDent || 0) + 0.22 * (p.baseFold || 0),
+        0.56 -
+          0.11 * p.dent -
+          0.24 * (p.baseDent || 0) +
+          0.22 * (p.baseFold || 0),
         0.119 + 0.162 * p.hue + 0.91 * p.roe,
         p.baseDent || 0,
       );
     // The upper skin bunches into a tighter lip than the packed layer.
     const r = 16.2 + 2.8 * p.mixDepth;
-    emit(p.x, p.y - 2.8, ((1 - base) * p.mass * 361) / (r * r), p.height, tint, p.dent, r);
+    emit(
+      p.x,
+      p.y - 2.8,
+      ((1 - base) * p.mass * 361) / (r * r),
+      p.height,
+      tint,
+      p.dent,
+      r,
+    );
   }
+}
+
+// Finite filling. Each drop rides a dough point, with slip relative to that point.
+// The fluid has its own clock and random sequence so shell fractures stay reproducible.
+const roe = { drops: [], vents: [], strings: [], budget: 0, life: 0 };
+function resetRoe() {
+  Object.assign(roe, {
+    drops: [],
+    vents: [],
+    strings: [],
+    budget: 128,
+    life: 0,
+    serial: 0,
+  });
+}
+function closestRoeNode(p) {
+  let best,
+    min = Infinity;
+  for (const a of bodySolid.vertices) {
+    const d = (p.x - a.x) ** 2 + (p.y - a.y) ** 2;
+    if (d < min) {
+      best = a;
+      min = d;
+    }
+  }
+  return best;
+}
+function ventRoe(p, first) {
+  if (!roe.budget) return;
+  const seams = cells
+    .filter((a) => a.dead && distance(a, p) < 42)
+    .sort((a, b) => distance(a, p) - distance(b, p));
+  if (!seams.length) return;
+  const count = first ? 3 : 1;
+  for (let i = 0; i < count; i++) {
+    const angle = i * 2.1 + roe.serial * 0.57,
+      x = p.x + Math.cos(angle) * 16,
+      y = p.y + Math.sin(angle) * 15;
+    const edge = seams.reduce((a, b) =>
+      distance(a, { x, y }) < distance(b, { x, y }) ? a : b,
+    );
+    const node = closestRoeNode(edge);
+    if (distance(node, edge) > 33) continue;
+    roe.vents.push({
+      node,
+      angle,
+      wait: i * 55,
+      remaining: first ? 10 : 8,
+      extra: 7,
+    });
+  }
+  roe.vents = roe.vents.slice(-6);
+  roe.life = 1100;
+}
+function emitDrop(v) {
+  const node = v.node,
+    k = ++roe.serial,
+    theta = v.angle + Math.sin(k * 4.3) * 0.79;
+  const speed = 0.78 + Math.sin(k * 1.6) * 0.31;
+  roe.drops.push({
+    node,
+    x: node.x,
+    y: node.y,
+    px: node.x,
+    py: node.y,
+    vx: Math.cos(theta) * speed,
+    vy: Math.sin(theta) * speed,
+    age: 0,
+    r: k % 6 === 0 ? 5.8 : 11.8 + 2.7 * Math.sin(k * 2.4),
+    blend: 0,
+    phase: k * 1.9,
+  });
+  roe.budget--;
+}
+function markRoePull() {
+  if (!pair?.trapped) return;
+  if (!roe.drops.length && roe.budget && roe.vents.length) {
+    emitDrop(roe.vents[0]);
+    roe.vents[0].remaining--;
+  }
+  let [a, b] = grips,
+    span = distance(a, b) || 1;
+  let x = (a.x + b.x) / 2,
+    y = (a.y + b.y) / 2,
+    nx = (a.y - b.y) / span,
+    ny = (b.x - a.x) / span;
+  if (!roe.drops.some((d) => distance(d, { x, y }) < 68 && d.blend < 0.94))
+    return;
+  roe.strings = [];
+  for (let i of [-1, 0, 1]) {
+    let offset = i * 14;
+    const ends = [a, b].map((p) =>
+      closestRoeNode({ x: p.x + nx * offset, y: p.y + ny * offset }),
+    );
+    if (ends[0] === ends[1]) continue;
+    roe.strings.push({
+      a: ends[0],
+      b: ends[1],
+      initial: distance(...ends),
+      i,
+      sag: 0,
+      cut: 0,
+      attach: false,
+    });
+  }
+  roe.life = 850;
+}
+function kneadRoe(points, delta) {
+  if (!roe.drops.length) return;
+  // A single moving fingertip can pull a filament from a nearby stationary pool.
+  if (points.length === 1 && !roe.strings.length) {
+    const pad = grips[0];
+    let near, far;
+    for (const d of roe.drops) {
+      if (d.blend > 0.8) continue;
+      const gap = distance(pad, d);
+      if (gap < 19 && (!near || gap < distance(pad, near))) near = d;
+      if (gap > 30 && gap < 56) far = d;
+    }
+    if (near && far)
+      roe.strings.push({
+        a: near,
+        b: far,
+        i: 0,
+        initial: distance(near, far),
+        attach: true,
+        sag: 0,
+        cut: 0,
+      });
+  }
+  const back = points.length === 2 && distance(...points) < distance(...grips);
+  for (const d of roe.drops) {
+    const j =
+      points.length === 2 && distance(grips[1], d) < distance(grips[0], d)
+        ? 1
+        : 0;
+    const w = clamp(1 - distance(grips[j], d) / 61);
+    if (!w) continue;
+    const v = delta[j],
+      step = Math.hypot(v.x, v.y);
+    d.vx += clamp(v.x, -6, 6) * w * 0.065;
+    d.vy += clamp(v.y, -6, 6) * w * 0.065;
+    d.blend = clamp(
+      d.blend +
+        w * step * (back ? 0.007 : points.length === 1 ? 0.0028 : 0.00018),
+    );
+  }
+  roe.life = 660;
+}
+function foldRoe() {
+  for (const d of roe.drops) {
+    if (Math.min(...grips.map((p) => distance(p, d))) < 75)
+      d.blend += 0.36 * (1 - d.blend);
+  }
+  roe.strings = [];
+}
+function stepRoe() {
+  roe.life = Math.max(0, roe.life - STEP);
+  for (const v of roe.vents) {
+    v.wait -= STEP;
+    if (v.wait > 0 || !roe.budget) continue;
+    const hold = [...hands.values()].some((h) => distance(h.p, v.node) < 45);
+    if (v.remaining > 0) v.remaining--;
+    else if (hold && v.extra > 0) v.extra--;
+    else {
+      v.extra = 0;
+      continue;
+    }
+    emitDrop(v);
+    v.wait = hold ? 24 : 39;
+  }
+  roe.vents = roe.vents.filter((v) => roe.budget && (v.remaining || v.extra));
+  const drops = roe.drops;
+  for (let i = 0; i < drops.length; i++) {
+    const d = drops[i],
+      n = d.node;
+    // Transfer mobile pigment to the supporting patch as it gets kneaded.
+    let absorbed = d.blend - (d.absorbed || 0);
+    if (absorbed > 0) {
+      n.gold += absorbed * 2.4;
+      d.absorbed = d.blend;
+    }
+    d.age += STEP;
+    d.x += n.x - d.px;
+    d.y += n.y - d.py;
+    d.px = n.x;
+    d.py = n.y;
+    const slip = 0.065 + d.blend * 0.2;
+    d.vx = 0.89 * d.vx + (n.x - d.x) * slip * 0.052;
+    d.vy = 0.89 * d.vy + (n.y - d.y) * slip * 0.052 + 0.012 * (1 - d.blend);
+    d.x += d.vx;
+    d.y += d.vy;
+    for (let j = 0; j < i; j++) {
+      const e = drops[j],
+        x = d.x - e.x,
+        y = d.y - e.y,
+        l = x * x + y * y;
+      if (l >= 100 || l < 0.00001) continue;
+      const w = 0.092 * (1 - Math.sqrt(l) * 0.1);
+      d.x += x * w;
+      d.y += y * w;
+      e.x -= x * w;
+      e.y -= y * w;
+    }
+    clampPoint(d);
+    if (distance(d, n) > 23) {
+      d.node = closestRoeNode(d);
+      d.px = d.node.x;
+      d.py = d.node.y;
+    }
+  }
+  for (const s of roe.strings) {
+    let len = distance(s.a, s.b);
+    // Transfer anchors from the initial press to wet contact points once the halves separate.
+    if (!s.attach && len - s.initial > 28 && drops.length > 3) {
+      let [l, r] = [s.a, s.b].map((p) => {
+        let best = null,
+          score = Infinity;
+        for (const d of drops) {
+          const value = distance(p, d) + d.blend * 28;
+          if (value < score) {
+            best = d;
+            score = value;
+          }
+        }
+        return best;
+      });
+      if (distance(l, r) > 30) {
+        s.initial = Math.max(8, distance(l, r) - (len - s.initial));
+        s.a = l;
+        s.b = r;
+        s.attach = true;
+        len = distance(l, r);
+      }
+    }
+    s.sag += 0.09 * (Math.min(24, len * (0.088 + 0.043 * s.i)) - s.sag);
+    if (len > s.initial + 130 + 20 * s.i || s.cut || (!hands.size && len > 35))
+      s.cut += STEP / 210;
+  }
+  roe.strings = roe.strings.filter((s) => s.cut < 1);
+  dirty = true;
+}
+function depositRoe(put) {
+  if (!roe.drops.length) return;
+  for (const n of filling())
+    if (n.gold > 0.005)
+      put(n.x, n.y - 2, 13, 0.24 * Math.min(1, n.gold), 1, 0.6);
+  for (const d of roe.drops) {
+    const f = clamp(d.age / 160),
+      r = d.r * (0.24 + 0.76 * f) * (1 + 0.32 * d.blend);
+    put(
+      d.x,
+      d.y - 2,
+      r,
+      0.46 * f * (1 - 0.96 * d.blend),
+      d.blend,
+      0.5 + 0.5 * Math.cos(d.phase),
+    );
+  }
+  for (const s of roe.strings) {
+    const len = distance(s.a, s.b),
+      stretch = len - s.initial;
+    if (stretch < 3) continue;
+    const nx = (s.a.y - s.b.y) / len,
+      ny = (s.b.x - s.a.x) / len;
+    const count = Math.ceil(len / 1.65);
+    for (let j = 0; j <= count; j++) {
+      let t = j / count;
+      if (Math.abs(t - 0.5) < s.cut * 0.5) continue;
+      const mid = 4 * t * (1 - t),
+        bow = mid * (s.i * 9 + Math.sin(6 * t + s.i) * 3.8);
+      const r =
+        ((s.i ? 5.2 : 9.3) / Math.sqrt(1 + stretch / 58)) *
+        (2.3 - 1.64 * mid + 0.19 * Math.sin(12 * t + s.i));
+      put(
+        mix(s.a.x, s.b.x, t) + nx * bow,
+        mix(s.a.y, s.b.y, t) + ny * bow + s.sag * mid - 3,
+        r,
+        (0.97 / r) * clamp(stretch / 17),
+        0.035,
+        0.52 + 0.24 * Math.sin(16 * t + s.i),
+      );
+    }
+  }
+}
+function paintRoe(g) {
+  depositRoe((x, y, r, m, b) => {
+    g.globalAlpha = clamp(m * 3);
+    const grad = g.createRadialGradient(x - r * 0.23, y - r * 0.3, 0, x, y, r);
+    grad.addColorStop(0, "#fff1a0");
+    grad.addColorStop(0.38, b > 0.4 ? "#ffbc62" : "#ffac04");
+    grad.addColorStop(1, "#e8700000");
+    ellipse(g, x, y, r, r, grad);
+  });
+  g.globalAlpha = 1;
 }
 
 const artRange = (a, b) => mix(a, b, Math.random());
@@ -2243,6 +2702,7 @@ function renderCrab(now) {
       g.restore();
     }
   }
+  if (roe.drops.length) paintRoe(g);
   const shake = brokenAt === null ? 0 : clamp(1 - (now - brokenAt) / 125);
   ctx.save();
   ctx.translate(0, Math.sin(now * 0.1) * shake * 1.2);
@@ -2657,6 +3117,7 @@ const surfaceFS = `#version 300 es
 precision highp float;
 uniform sampler2D field;
 uniform sampler2D solid;
+uniform sampler2D roeTex;
 uniform sampler2D bottom;
 uniform sampler2D cover;
 uniform sampler2D relief;
@@ -2763,6 +3224,25 @@ void main(){
    c=mix(c,piece,solidMask*(1.-.29*immersed));
 
  }
+ // Glossy meniscus over the fractured shell, under the printed plastic.
+ vec3 juice=texture(roeTex,q).rgb;
+ if(juice.r>.018){
+   float stirred=clamp(juice.g/juice.r,0.,1.);
+   float oil=clamp(juice.b/juice.r,0.,1.);
+   vec2 dn=vec2(texture(roeTex,q+ex).r-texture(roeTex,q-ex).r,
+                texture(roeTex,q+ex.yx).r-texture(roeTex,q-ex.yx).r);
+   vec3 jn=normalize(vec3(-dn*4.8/(.41+juice.r)-slope*.85,1.));
+   float edge=smoothstep(.025,.22,juice.r);
+   float lit=dot(jn,normalize(vec3(-.48,-.58,.8)));
+   vec3 custard=mix(vec3(.86,.265,.008),vec3(1.,.695,.035),.28+.39*oil+.31*edge);
+   custard*=.84+.30*lit;
+   float wet=glint(jn,normalize(vec3(-.35,-.37,1.)),35.);
+   wet+=.58*glint(jn,normalize(vec3(.34,-.26,1.)),72.);
+   custard+=vec3(.96,.85,.52)*wet;
+   vec3 marbled=mix(c*vec3(1.14,1.06,.91),vec3(1.,.68,.18),.55+.28*oil);
+   float mask=smoothstep(.018,.13,juice.r)*(1.-.53*smoothstep(.65,.98,shell.a));
+   c=mix(c,mix(custard,marbled,stirred),mask);
+ }
  float inBag=smoothstep(.45,.78,bg.a);
  // The print and the seams stay on the pouch while the sheet bows around
  // the shell and the two contact patches.
@@ -2805,17 +3285,22 @@ function createRenderer(target) {
     const s = gl.createShader(type);
     gl.shaderSource(s, code);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+      throw Error(gl.getShaderInfoLog(s));
     return s;
   }
   function pipeline(v, f) {
     const p = gl.createProgram();
-    for (const s of [compile(gl.VERTEX_SHADER, v), compile(gl.FRAGMENT_SHADER, f)]) {
+    for (const s of [
+      compile(gl.VERTEX_SHADER, v),
+      compile(gl.FRAGMENT_SHADER, f),
+    ]) {
       gl.attachShader(p, s);
       gl.deleteShader(s);
     }
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+      throw Error(gl.getProgramInfoLog(p));
     const names = {};
     for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
       const name = gl.getActiveUniform(p, i).name;
@@ -2837,21 +3322,53 @@ function createRenderer(target) {
     for (const v of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
       gl.texParameteri(t, v, gl.CLAMP_TO_EDGE);
     if (source) gl.texImage2D(t, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    else gl.texImage2D(t, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    else
+      gl.texImage2D(
+        t,
+        0,
+        gl.RGBA8,
+        size,
+        size,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
     return tex;
   }
   function buffer(size, depth = false, floating = false) {
     const fb = gl.createFramebuffer(),
       tex = texture(null, size);
     if (floating)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA16F,
+        size,
+        size,
+        0,
+        gl.RGBA,
+        gl.HALF_FLOAT,
+        null,
+      );
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      tex,
+      0,
+    );
     if (depth) {
       const rb = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, size, size);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+      gl.framebufferRenderbuffer(
+        gl.FRAMEBUFFER,
+        gl.DEPTH_ATTACHMENT,
+        gl.RENDERBUFFER,
+        rb,
+      );
     }
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
       throw Error("Missing render target");
@@ -2860,7 +3377,16 @@ function createRenderer(target) {
   const table = texture(back.canvas),
     filmTex = texture(film.canvas),
     crackTex = texture(cracks.canvas);
-  const powder = buffer(400, false, !!gl.getExtension("EXT_color_buffer_float")),
+  const powder = buffer(
+      400,
+      false,
+      !!gl.getExtension("EXT_color_buffer_float"),
+    ),
+    juiceField = buffer(
+      400,
+      false,
+      !!gl.getExtension("EXT_color_buffer_float"),
+    ),
     surface = buffer(800),
     rigid = buffer(800, true),
     blur = buffer(180);
@@ -2887,7 +3413,9 @@ function createRenderer(target) {
   const n = noise.createImageData(512, 512);
   for (let y = 0, i = 0; y < 512; y++)
     for (let x = 0; x < 512; x++, i += 4) {
-      const a = Math.sin(0.124 * y + 0.021 * x + 0.9 * Math.sin(x * 0.045) + Math.sin(0.063 * y));
+      const a = Math.sin(
+        0.124 * y + 0.021 * x + 0.9 * Math.sin(x * 0.045) + Math.sin(0.063 * y),
+      );
       const b = Math.sin(0.139 * x + 0.012 * y + 0.53 * Math.cos(y * 0.021));
       n.data[i] = artRange(45, 211) + a * 39;
       n.data[i + 1] = artRange(45, 211) + b * 38;
@@ -2956,6 +3484,19 @@ function createRenderer(target) {
       out[j++] = tint;
       out[j++] = dent;
       out[j++] = radius;
+    });
+    points.submit(j, gl.POINTS);
+    use(deposit, juiceField, {});
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    j = 0;
+    depositRoe((x, y, r, mass, blend, oil) => {
+      out[j++] = x;
+      out[j++] = y;
+      out[j++] = mass / 0.054;
+      out[j++] = blend;
+      out[j++] = oil;
+      out[j++] = 0;
+      out[j++] = r;
     });
     points.submit(j, gl.POINTS);
     gl.disable(gl.BLEND);
@@ -3035,7 +3576,9 @@ function createRenderer(target) {
       vertex(...p, mat, shade);
       vertex(...q, mat, shade);
       if (a.dead) {
-        const k = 0.66 + 0.26 * Math.sin(a.angle + Math.atan2(q[1] - p[1], q[0] - p[0]));
+        const k =
+          0.66 +
+          0.26 * Math.sin(a.angle + Math.atan2(q[1] - p[1], q[0] - p[0]));
         vertex(p[0], p[1], p[2], 0, 1, 4, k);
         vertex(q[0], q[1], q[2], 1, 1, 4, k);
         vertex(p[0] + dx, p[1] + dy, p[2] - wall, 0, 0, 4, k);
@@ -3065,7 +3608,8 @@ function createRenderer(target) {
         vertex(X, Y, depth, p[2] + u, p[3] + v, 9, a.angle);
       }
     }
-    if (brokenAt === null) sprite(200, 200, 21, 200, 200, 0, 400, 400, 400, 400, 0, 1);
+    if (brokenAt === null)
+      sprite(200, 200, 21, 200, 200, 0, 400, 400, 400, 400, 0, 1);
     if (brokenAt !== null || legVertices.length) {
       if (brokenAt !== null) for (const a of cells) tile3D(a);
       for (const p of chips) {
@@ -3104,7 +3648,15 @@ function createRenderer(target) {
     if (crackVersion !== savedCracks) {
       savedCracks = crackVersion;
       gl.bindTexture(gl.TEXTURE_2D, crackTex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, cracks.canvas);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        cracks.canvas,
+      );
     }
     drawFilling();
     vi = 0;
@@ -3126,6 +3678,7 @@ function createRenderer(target) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     use(sheet, null, {
       ...layers,
+      roeTex: juiceField.tex,
       relief: blur.tex,
       bottom: table,
       cover: filmTex,
@@ -3335,13 +3888,18 @@ function updateTip() {
   }
   if (h?.moved && hands.size === 1 && !h.mirror) {
     tip.textContent = "隔着袋子慢慢揉";
-  } else if (h?.leg && !h.popped) tip.textContent = h.leg.part.hand ? "按住蟹钳" : "按住蟹腿";
+  } else if (h?.leg && !h.popped)
+    tip.textContent = h.leg.part.hand ? "按住蟹钳" : "按住蟹腿";
   else if (brokenAt === null && !legVertices.length)
     tip.textContent = h ? "继续按住蟹盖" : "按住蟹盖或蟹腿";
   else if (brokenAt === null) tip.textContent = "轻轻搓动袋子";
   else if (bodySolid.cut) tip.textContent = "拖动局部，或捏住两边往回推";
   else if (splitCount) tip.textContent = "换个方向，再捏一次";
-  else tip.textContent = performance.now() - brokenAt < 570 ? "蟹黄冒出来了" : "按住一处，来回搓揉";
+  else
+    tip.textContent =
+      performance.now() - brokenAt < 570
+        ? "蟹黄冒出来了"
+        : "按住一处，来回搓揉";
   hint.textContent = mouseMode.matches
     ? "点按破壳，拖动揉捏 · Shift + 拖动模拟双指"
     : "点按破壳，单指揉捏，双指拉开";
@@ -3356,7 +3914,8 @@ function wake() {
 // both hands together, at the same simulation time, once per 120 Hz tick.
 const LAG = 2 * STEP;
 function resetInputs() {
-  for (const id of hands.keys()) if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  for (const id of hands.keys())
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
 }
 function sampleAt(h, t) {
   const q = h.queue;
@@ -3379,7 +3938,9 @@ function integrateInput(t) {
       h.moved = true;
       if (
         h.leg ||
-        (h.lid && (brokenAt === null || cells.some((a) => !a.dead && distance(a, h.start) < 16)))
+        (h.lid &&
+          (brokenAt === null ||
+            cells.some((a) => !a.dead && distance(a, h.start) < 16)))
       )
         pop(h);
       grab(targets());
@@ -3405,6 +3966,7 @@ function driveTo(time) {
     simTime += STEP;
     if (hands.size) integrateInput(simTime);
     if (motion > 0 || rebound > 0) advance();
+    if (roe.life > 0 || (motion > 0 && roe.drops.length)) stepRoe();
   }
 }
 function draw(now) {
@@ -3412,17 +3974,31 @@ function draw(now) {
   driveTo(now - LAG);
   if (renderer) renderer.paint(simTime);
   else paintPouch(simTime);
-  const pending = [...hands.values()].some((h) => h.queue.length || (!h.moved && !h.popped));
-  if (brokenAt !== null && simTime - brokenAt >= 570 && tip.textContent === "蟹黄冒出来了")
+  const pending = [...hands.values()].some(
+    (h) => h.queue.length || (!h.moved && !h.popped),
+  );
+  if (
+    brokenAt !== null &&
+    simTime - brokenAt >= 570 &&
+    tip.textContent === "蟹黄冒出来了"
+  )
     updateTip();
-  if (motion > 0 || rebound > 0 || pending) wake();
+  if (motion > 0 || rebound > 0 || roe.life > 0 || pending) wake();
 }
 function pos(e) {
   const r = canvas.getBoundingClientRect(),
     scale = renderer ? VIEW_SCALE : 1;
   return {
-    x: clamp(200 + (((e.clientX - r.left) * 400) / r.width - 200) * scale, 25, 375),
-    y: clamp(196 + (((e.clientY - r.top) * 400) / r.height - 196) * scale, 30, 370),
+    x: clamp(
+      200 + (((e.clientX - r.left) * 400) / r.width - 200) * scale,
+      25,
+      375,
+    ),
+    y: clamp(
+      196 + (((e.clientY - r.top) * 400) / r.height - 196) * scale,
+      30,
+      370,
+    ),
   };
 }
 function pick(p) {
@@ -3435,7 +4011,8 @@ function pick(p) {
   }
   // A visible solid leg can lie over filling dragged out from a previous break.
   if (leg) return { leg };
-  if (brokenAt !== null && cells.some((a) => distance(a, p) < 19)) return { lid: true };
+  if (brokenAt !== null && cells.some((a) => distance(a, p) < 19))
+    return { lid: true };
   if (onFilling || chips.some((c) => distance(c, p) < 9)) return {};
   return null;
 }
@@ -3462,7 +4039,10 @@ function targets() {
     const origin = a.mirrorOrigin;
     return [
       a.p,
-      { x: clamp(2 * origin.x - a.p.x, 25, 375), y: clamp(2 * origin.y - a.p.y, 30, 370) },
+      {
+        x: clamp(2 * origin.x - a.p.x, 25, 375),
+        y: clamp(2 * origin.y - a.p.y, 30, 370),
+      },
     ];
   }
   return all.map((h) => h.p);
@@ -3557,7 +4137,10 @@ function end(e) {
 function bindInput() {
   canvas.onpointerdown = begin;
   canvas.onpointermove = move;
-  canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = end;
+  canvas.onpointerup =
+    canvas.onpointercancel =
+    canvas.onlostpointercapture =
+      end;
   canvas.oncontextmenu = (e) => e.preventDefault();
 }
 function useCanvas() {
@@ -3604,7 +4187,10 @@ sound.onclick = () => {
   muteEffects();
   sound.setAttribute("aria-pressed", String(enabled));
   sound.querySelector("span").textContent = enabled ? "声音开" : "声音关";
-  $("#waves").setAttribute("d", enabled ? "M16 8q4 4 0 8m3-11q7 7 0 14" : "M16 9l6 6m-6 0l6-6");
+  $("#waves").setAttribute(
+    "d",
+    enabled ? "M16 8q4 4 0 8m3-11q7 7 0 14" : "M16 9l6 6m-6 0l6-6",
+  );
   if (enabled) {
     unlock();
     fx("chip", 0.55);

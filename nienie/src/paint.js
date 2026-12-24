@@ -402,6 +402,7 @@ function renderCrab(now) {
       g.restore();
     }
   }
+  if (roe.drops.length) paintRoe(g);
   const shake = brokenAt === null ? 0 : clamp(1 - (now - brokenAt) / 125);
   ctx.save();
   ctx.translate(0, Math.sin(now * 0.1) * shake * 1.2);

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#ece9e3">
+<meta name="robots" content="noindex,nofollow">
+<base href="/gems/"><link rel="preload" as="fetch" href="./assets.bin?display=1&v=2" crossorigin>
+<script>
+const runtime=(async()=>{
+  const url=new URL("core45.wasm",document.baseURI).href;
+  let cache,response;
+  try{cache=await caches.open("gems-runtime-45");response=await cache.match(url)}catch{}
+  if(!response){
+    response=await fetch(url,{cache:"force-cache"});
+    if(response.status===200&&cache)cache.put(url,response.clone()).catch(()=>{});
+  }
+
+return response;
+})();
+runtime.catch(()=>{});
+</script><title>像素宝石工坊</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 28'%3E%3Cpath fill='%23223559' d='M7 1h22l7 9-18 18L0 10z'/%3E%3Cpath fill='%237ec3ef' d='M8 3h20l5 7-15 15L3 10z'/%3E%3Cpath fill='white' d='M11 10l7-7 7 7zm0 1h14l-7 13Z'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}
+:root{color:#242541;background:#ece9e3;font:16px/1.4 system-ui,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+body{margin:0;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+main{position:relative;display:grid;place-items:center;width:100vw;height:100vh;height:100dvh;padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));background:radial-gradient(ellipse at center,#ece9e3 40%,#e3ded4)}
+#studio{display:flex;flex-direction:column;align-items:center;gap:clamp(7px,1.8vh,18px);width:var(--w);background:#ece9e3;box-shadow:0 0 52px 36px #ece9e3}
+canvas{display:block;width:100%;height:auto;aspect-ratio:216/320;outline:none;image-rendering:pixelated;touch-action:none}
+nav{width:91%;display:flex;justify-content:center;gap:12px;padding-top:12px;border-top:2px solid #d1cbc3}
+button{background:#faf8f2;color:#283c60;border:2px solid #334362;border-radius:5px;box-shadow:0 3px 0 #334362;cursor:pointer;font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:1rem;font-weight:600;height:44px;display:flex;justify-content:center;align-items:center;gap:10px}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 #334362}
+button:disabled{opacity:.6}
+#page{flex:1;letter-spacing:.06em}
+#mute{width:48px}
+#mute svg{width:22px;height:22px;fill:currentColor}
+#mute[aria-pressed=true] .on,#mute[aria-pressed=false] .off{display:none}
+#load{position:absolute;inset:0;background:#ece9e3;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;padding:20px;gap:16px}
+#load[hidden]{display:none}
+#mark{width:76px;animation:bob 1.8s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-8px)}}
+strong{font-size:1.38rem;letter-spacing:.12em}
+#info{margin:0;color:#42506b}
+progress{height:10px;width:min(225px,65vw);accent-color:#197a72}
+#retry{padding:0 32px}
+#retry[hidden]{display:none}
+nav{width:100%;gap:7px}button{font-size:clamp(12px,3.6vw,16px);padding:0 5px}#crab{background:#ffd49c;color:#682e1a}#studio{position:relative}#load{bottom:65px;z-index:1}nav{position:relative;z-index:2}main{padding-top:calc(32px + env(safe-area-inset-top))}
+#load{position:fixed;inset:0;z-index:1000;background:radial-gradient(ellipse,#faf5eb,#eae5de);touch-action:none}
+#room[inert]{pointer-events:none;visibility:hidden}
+#load section{width:min(300px,84vw)}
+.brand{font-size:13px;color:#976331;font-weight:700}
+#load svg{margin:clamp(12px,5vh,46px) auto 0;filter:drop-shadow(0 7px 0 #71342818);animation:bob 2s ease-in-out infinite}
+#load h1{font-size:25px;letter-spacing:2px;margin:14px 0}
+.hint{font-size:15px;line-height:1.9;color:#484b5d;margin:0 0 clamp(16px,5vh,42px)}
+.row{display:flex;justify-content:space-between;font-size:14px;text-align:left;gap:6px}
+#pct{color:#13766d;font-variant-numeric:tabular-nums}
+#bar{display:block;width:100%;height:16px;margin:10px auto;appearance:none;-webkit-appearance:none;border:2px solid #283c60;border-radius:4px;overflow:hidden;background:#fffaf2}
+#bar[hidden]{display:none}
+#bar::-webkit-progress-bar{background:#fffaf2}
+#bar::-webkit-progress-value{background:repeating-linear-gradient(115deg,#13796f 0 10px,#20897d 10px 20px)}
+#bar::-moz-progress-bar{background:#13796f}
+#retry{margin:18px auto}
+@media(max-height:480px){#load svg,.brand{display:none}.hint{line-height:1.45}#load h1{font-size:18px}}
+
+main{padding-top:max(8px,env(safe-area-inset-top))}
+header{display:flex;width:100%;align-items:center;justify-content:space-between;min-height:54px;border-bottom:1px solid #cfc6b6;padding:0 4px 6px}
+
+#mineral{font-size:14px;line-height:1.55;font-weight:650}
+#mineral small{display:block;font-size:12px;font-weight:500;color:#645445}
+#mineral span{font-family:system-ui;color:#13766d;margin-left:8px;white-space:nowrap}
+dialog{background:#faf7ef;color:#283c60;padding:18px;border:2px solid #283c60;border-radius:12px;width:min(94vw,410px);max-height:88dvh}
+dialog::backdrop{background:#15213299}
+dialog h2{font-size:20px;margin:0}
+dialog article{font-size:14px;padding:10px 8px;border-bottom:1px solid #ded8ca;line-height:1.65}
+dialog article.active{background:#dceee7;border-radius:7px}
+dialog small{display:block;color:#675744;font-size:13px}
+dialog b{color:#147568;float:right;font-size:13px}
+dialog p{font-size:13px;line-height:1.6}
+dialog button{width:100%}
+@media(max-height:540px){header{position:fixed;left:8px;top:8px;width:auto;display:block;border:none}#mineral span{display:block;margin:0}nav{min-width:245px}}
+</style>
+</head>
+<body>
+<main id="room" inert aria-busy="true">
+<div id="studio"><header><div id="mineral"></div></header>
+<canvas width="216" height="320" id="canvas" tabindex="0" aria-label="像素宝石工坊，轻点凿石，指针进入绿色区域时轻点切削或打磨"></canvas>
+
+<nav aria-label="试玩控制">
+<button type="button" id="page">原石图鉴</button>
+<button onclick="location.assign('/crab.html')" id="crab">🦀 捏捏乐</button><button type="button" id="mute" disabled aria-label="静音" aria-pressed="false">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9h4l6-5v16l-6-5H2Z"/><g fill="none" stroke="currentColor" stroke-width="2"><path class="on" d="M15 8q4 4 0 8m3-11q7 7 0 14"/><path class="off" d="m15 9 7 7m0-7-7 7"/></g></svg>
+</button>
+</nav>
+</div>
+</main>
+<dialog id="guide" aria-labelledby="book"><h2 id="book">原石图鉴</h2><p>同是绿柱石，祖母绿和海蓝宝却呈现不同的颜色。看看它们各自藏在哪种岩石里。</p><div id="list"></div><p>化学式表示宝石矿物的理想组成。围岩和原石形状按游戏中的造型展示。</p><form method="dialog"><button>回到工坊</button></form></dialog><div id="load"><section>
+<div class="brand">✦　像 素 宝 石 工 坊　✦</div>
+<svg viewBox="0 0 32 28" width="112" shape-rendering="crispEdges" aria-hidden="true">
+<path fill="#852039" d="M2 5H5V2H13V4H15V6H17V4H19V2H27V5H30V8H31V14H28V17H25V20H22V23H19V26H17V28H15V26H13V23H10V20H7V17H4V14H1V8H2Z"/>
+<path fill="#ef2850" d="M2 9L6 3H12L16 8L20 3H26L30 9V13L16 26L2 13Z"/>
+<path fill="#ff8192" d="M2 9L6 3H12L8 10L16 8L24 10L20 3H26L30 9L24 14L16 9L8 14Z"/>
+<path fill="#b90945" d="M2 13L8 14L16 26L24 14L30 13L16 19Z"/>
+<path fill="#fff4df" d="M6 6H8V4H10V6H12V8H10V10H8V8H6ZM20 16H22V18H20Z"/></svg>
+<h1>像素宝石工坊</h1>
+<p class="hint">从五种原石中挑一颗，轻点凿开围岩。<br>拖动旋转，等指针进入绿区再打磨。<br>六次落点，决定宝石最后的模样。</p>
+<div class="row"><span id="info" role="status">正在准备原石</span><b id="pct">0%</b></div>
+<progress id="bar" max="100" value="0" aria-label="游戏加载进度"></progress>
+<button id="retry" hidden>重新加载</button>
+</section></div>
+<script>
+const el=id=>document.getElementById(id);
+const canvas=el("canvas"),room=el("room"),panel=el("studio"),page=el("page"),mute=el("mute");
+function fit(){
+ const style=getComputedStyle(room);
+ const h=room.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-2*parseFloat(getComputedStyle(panel).rowGap)-124;
+ const w=room.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+ panel.style.setProperty("--w",Math.max(1,Math.floor(Math.min(w,h*216/320,540)))+"px");
+}
+fit(); new ResizeObserver(fit).observe(room);
+const stones=[
+["红宝石","刚玉","Al₂O₃","大理岩","短六棱柱","心形"],
+["祖母绿","绿柱石","Be₃Al₂Si₆O₁₈","云母片岩","平顶六棱柱","阶梯形"],
+["紫水晶","石英","SiO₂","玄武岩晶洞","尖顶六棱柱","梨形"],
+["钻石","金刚石","C","金伯利岩","近八面体","圆明亮式"],
+["海蓝宝","绿柱石","Be₃Al₂Si₆O₁₈","伟晶岩","棱角略收的六棱柱","长方阶梯形"]
+];
+window.onMineral=i=>{
+ const [gem,m,f,h,shape]=stones[i];
+ el("mineral").innerHTML=gem+" · "+m+"<span>"+f+"</span><small>"+h+"　 /　"+shape+"</small>";
+ el("list").innerHTML=stones.map(([g,m,f,h,r,c],j)=>'<article class="'+(i===j?'active':'')+'"><b>'+f+'</b>'+g+' · '+m+'<small>'+h+' · '+r+' → '+c+'</small></article>').join('');
+};
+onMineral(0);
+el("guide").addEventListener("close",()=>{if(!document.hidden)window.gemAction?.("play")});
+const mode=()=>"detail";
+window.gemStart=mode();
+let ready=false;
+window.gemPage=name=>{
+ page.textContent="原石图鉴";
+ page.dataset.current=name;
+};
+window.gemReady=()=>{
+ ready=true;
+ report(100,"准备完成");
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{
+   room.inert=false;room.removeAttribute("inert");room.setAttribute("aria-busy","false");el("load").hidden=true;
+ }));
+ page.disabled=mute.disabled=false;audioState();
+ if(mode()!==page.dataset.current)window.gemAction(mode());
+ if(document.hidden)window.gemAction("pause");
+};
+const act=action=>window.gemAction?.(action);
+page.onclick=()=>{el("guide").showModal();act("pause")};
+document.addEventListener("visibilitychange",()=>act(document.hidden||el("guide").open?"pause":"play"));
+// Capture the engine's context during startup only.
+let audioCtx, userMuted=false;
+const audioKey=window.AudioContext?"AudioContext":"webkitAudioContext";
+const ctor=window[audioKey];
+function audioState(){
+ const off=userMuted||audioCtx?.state!=="running";
+ mute.setAttribute("aria-pressed",String(off));
+ mute.setAttribute("aria-label",off?"开启声音":"静音");
+ mute.title=off?"开启声音":"静音";
+}
+if(ctor){
+ window[audioKey]=new Proxy(ctor,{construct(target,args){
+   const ctx=Reflect.construct(target,args);
+   window[audioKey]=ctor;
+   audioCtx=ctx;
+   ctx.addEventListener("statechange",audioState);
+   audioState();
+   return ctx;
+ }});
+}
+function wakeAudio(){
+ if(!ready||document.hidden||userMuted||el("guide").open||!audioCtx)return;
+ if(audioCtx.state!=="running"&&audioCtx.state!=="closed"){
+   audioCtx.resume().then(audioState,audioState);
+ }
+}
+for(const event of ["pointerdown","touchstart","touchend","keydown","click"]){
+ window.addEventListener(event,e=>{
+  if(!el("load").hidden||mute.contains(e.target))return;
+  wakeAudio();
+ },{capture:true,passive:true});
+}
+window.addEventListener("pageshow",wakeAudio);
+document.addEventListener("visibilitychange",wakeAudio);
+mute.onclick=()=>{
+ userMuted=!userMuted&&audioCtx?.state==="running";
+ act(userMuted?"mute":"sound");
+ if(!userMuted)wakeAudio();
+ audioState();
+};
+el("retry").onclick=()=>location.reload();
+function report(n,txt){
+ if(!el("retry").hidden)return;
+ const bar=el("bar");bar.value=Math.max(bar.value,Math.floor(n));
+ el("pct").textContent=bar.value+"%";el("info").textContent=txt;
+}
+for(const name of ["keydown","keyup","pointerdown","pointerup","touchstart","touchend","mousedown","mouseup","click"]){
+ window.addEventListener(name,e=>{
+ if(!el("load").hidden && e.target!==el("retry")){e.preventDefault();e.stopImmediatePropagation()}
+ },{capture:true,passive:false})
+}
+function fail(e){
+ el("pct").hidden=true;
+ console.error(e);
+ el("bar").hidden=true;el("load").hidden=false;
+ el("info").textContent=location.protocol==="file:"?"请通过服务器地址打开此页面。":"加载失败，请检查网络，或使用支持 WebGL 2 的新版浏览器打开。";
+ el("retry").hidden=false;
+}
+</script>
+<script src="./index.js?v=2" onerror="fail('engine')"></script>
+<script>
+(async()=>{
+ if(typeof Engine==="undefined"||Engine.getMissingFeatures({threads:false}).length)throw Error("WebGL 2 / WebAssembly");
+ const fetchOriginal=window.fetch.bind(window);
+ // Keep server configuration simple. Both resources are ordinary binary files.
+ window.fetch=async(file,opts)=>{
+  if(file==="index.pck")return fetchOriginal("./assets.bin?display=1&v=2",opts);
+  if(file!=="index.wasm")return fetchOriginal(file,opts);
+  const response=await runtime;
+  if(!response.ok)throw Error("runtime "+response.status);
+  let loaded=0;
+  const stream=response.body.pipeThrough(new TransformStream({transform(block,ctrl){
+   loaded+=block.byteLength;
+   report(loaded*95/38057390,loaded>=38057390?"正在启动工坊":"正在加载游戏");
+   ctrl.enqueue(block);
+  }}));
+  return new Response(stream,{headers:{"Content-Type":"application/wasm","Content-Length":"38057390"}});
+ };
+ const engine=new Engine({executable:"index",canvas,canvasResizePolicy:0,focusCanvasOnStart:false,
+ fileSizes:{"index.wasm":38057390,"index.pck":365760},locale:"zh_CN",persistentPaths:[],args:[],gdextensionLibs:[]});
+ await engine.startGame();
+ if(!ready)report(98,"正在绘制原石");
+ window.fetch=fetchOriginal;
+})().catch(fail);
+</script>
+</body>
+</html>

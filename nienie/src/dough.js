@@ -5,7 +5,16 @@ let blocks, bodySolid, seams;
 const exposed = (m) => m.leg || brokenAt !== null;
 const easeContact = (t) => t * t * (3 - 2 * t);
 function newBlock(x, y, leg) {
-  const m = { x, y, leg, vertices: [], edges: [], changed: false, cut: false, splits: 0 };
+  const m = {
+    x,
+    y,
+    leg,
+    vertices: [],
+    edges: [],
+    changed: false,
+    cut: false,
+    splits: 0,
+  };
   blocks.push(m);
   return m;
 }
@@ -15,6 +24,7 @@ function addMaterial(m, x, y, u, v, r, mass) {
   Object.assign(p, {
     leg,
     block: m,
+    gold: 0,
     contacts: 0,
     blend: 0,
     id: solidVertices.length,
@@ -48,7 +58,9 @@ function addMaterial(m, x, y, u, v, r, mass) {
   const roll =
     0.026 * Math.sin(0.084 * v + 0.026 * u + 1.4 * Math.sin(0.055 * u)) +
     0.018 * Math.sin(0.091 * u - 0.038 * v);
-  p.restHeight = (leg ? 0.53 : 0.67) * (0.22 + 0.44 * rim + 0.34 * (1 - r * r)) + 0.74 * rim * roll;
+  p.restHeight =
+    (leg ? 0.53 : 0.67) * (0.22 + 0.44 * rim + 0.34 * (1 - r * r)) +
+    0.74 * rim * roll;
   p.height = p.restHeight;
   p.baseX = p.prevX = p.x;
   p.baseY = p.prevY = p.y;
@@ -111,7 +123,9 @@ function makeSolid(cx0, cy0, rx, ry) {
   const add = (t, r) => {
     const bulge =
       1 +
-      (0.057 * Math.sin(3 * t + 0.2) + 0.024 * Math.cos(2 * t - 0.65) + 0.028 * Math.cos(5 * t)) *
+      (0.057 * Math.sin(3 * t + 0.2) +
+        0.024 * Math.cos(2 * t - 0.65) +
+        0.028 * Math.cos(5 * t)) *
         r;
     const u = rx * r * bulge * Math.cos(t),
       v = ry * r * bulge * Math.sin(t);
@@ -121,7 +135,9 @@ function makeSolid(cx0, cy0, rx, ry) {
   let inner = [add(0, 0)];
   for (let k = 1; k <= rings; k++) {
     const n = 12 * k,
-      outer = Array.from({ length: n }, (_, i) => add((tau * i) / n, k / rings));
+      outer = Array.from({ length: n }, (_, i) =>
+        add((tau * i) / n, k / rings),
+      );
     let i = 0,
       j = 0;
     const l = inner.length;
@@ -164,7 +180,8 @@ function solidContains(m, q) {
   for (const p of m.vertices)
     if (
       (p.x - q.x) ** 2 + (p.y - q.y) ** 2 < 15 * 15 ||
-      (p.mixDepth < 0.65 && (p.baseX - q.x) ** 2 + (p.baseY - q.y) ** 2 < 10 * 10)
+      (p.mixDepth < 0.65 &&
+        (p.baseX - q.x) ** 2 + (p.baseY - q.y) ** 2 < 10 * 10)
     )
       return true;
   return false;
@@ -235,7 +252,11 @@ function rubSolids(g, dx, dy, paired) {
           const baseContact = clamp(1 - (bx * bx + by * by) / (36 * 36));
           if (baseContact > 0) {
             const k = (pair ? 0.61 : 0.28) * baseContact * baseContact;
-            p.baseDent = mix(p.baseDent || 0, baseContact * baseContact, amount);
+            p.baseDent = mix(
+              p.baseDent || 0,
+              baseContact * baseContact,
+              amount,
+            );
             p.baseFold = mix(
               p.baseFold || 0,
               clamp((bx * ux + by * uy) / 18) * baseContact,
@@ -255,12 +276,17 @@ function rubSolids(g, dx, dy, paired) {
         if (pin > 0) {
           const ex = p.grabOriginX + mx - g.startX - p.x,
             ey = p.grabOriginY + my - g.startY - p.y;
-          const adjust = Math.min(0.18, (0.16 * step) / (Math.hypot(ex, ey) + 0.001));
+          const adjust = Math.min(
+            0.18,
+            (0.16 * step) / (Math.hypot(ex, ey) + 0.001),
+          );
           vx = mix(vx, dx + adjust * ex, pin);
           vy = mix(vy, dy + adjust * ey, pin);
         }
         // Compressed material rolls outward alongside the moving thumb.
-        const rim = !paired ? step * 0.13 * t * clamp((along + 12) / 22) * (1 - pin) : 0;
+        const rim = !paired
+          ? step * 0.13 * t * clamp((along + 12) / 22) * (1 - pin)
+          : 0;
         p.x += vx - (uy * rim * cross) / 17;
         p.y += vy + (ux * rim * cross) / 17;
         p.load = Math.max(p.load, local, pin);
@@ -342,7 +368,10 @@ function settleSolid(vertices, groups) {
       p.fromY = p.y;
       const dx = p.x - g.padX,
         dy = p.y - g.padY;
-      p.mobility = Math.max(p.load, easeContact(clamp((60 - Math.sqrt(dx * dx + dy * dy)) / 27)));
+      p.mobility = Math.max(
+        p.load,
+        easeContact(clamp((60 - Math.sqrt(dx * dx + dy * dy)) / 27)),
+      );
     }
   }
   for (let pass = 0; pass < 3; pass++) {
@@ -387,7 +416,16 @@ function settleSolid(vertices, groups) {
           a.hue -= dye;
           b.hue += dye;
         }
-        const target = clamp(d, e.rest * 0.74, e.rest * (opposed ? 1.12 : 1.36));
+        if (pass === 0 && (a.gold || b.gold)) {
+          const transfer = (a.gold - b.gold) * 0.053 * clamp(Math.max(a.load, b.load));
+          a.gold -= transfer;
+          b.gold += transfer;
+        }
+        const target = clamp(
+          d,
+          e.rest * 0.74,
+          e.rest * (opposed ? 1.12 : 1.36),
+        );
         if (d === target) continue;
         const gripStrength = pair ? 0.79 : 0.975;
         const wa = 1 - gripStrength * a.load,
@@ -397,7 +435,12 @@ function settleSolid(vertices, groups) {
         a.y += wa * k * dy;
         b.x -= wb * k * dx;
         b.y -= wb * k * dy;
-        if (pass === 0) e.rest = clamp(mix(e.rest, d, 0.04), 0.78 * e.original, 1.27 * e.original);
+        if (pass === 0)
+          e.rest = clamp(
+            mix(e.rest, d, 0.04),
+            0.78 * e.original,
+            1.27 * e.original,
+          );
       }
       m.edges.length = keep;
     }
@@ -426,7 +469,9 @@ function settleSolid(vertices, groups) {
     recordMotion(p.prevX, p.prevY, dx, dy);
     const travel = Math.sqrt(dx * dx + dy * dy);
     p.mixDepth = clamp(
-      p.mixDepth + travel * (pair ? 0.008 : 0.0012) + (opening ? 0.23 * clamp(travel + 0.11) : 0),
+      p.mixDepth +
+        travel * (pair ? 0.008 : 0.0012) +
+        (opening ? 0.23 * clamp(travel + 0.11) : 0),
     );
     const drag = 0.06 + 0.94 * p.mixDepth * p.mixDepth;
     const catchUp = clamp(travel * 0.16 * p.mixDepth ** 4);
@@ -448,7 +493,11 @@ function solve() {
   }
   for (const p of vertices) {
     p.height = clamp(
-      0.32 + 0.495 * p.restHeight - 0.32 * p.dent + 0.27 * p.ridge + 0.255 * p.crease,
+      0.32 +
+        0.495 * p.restHeight -
+        0.32 * p.dent +
+        0.27 * p.ridge +
+        0.255 * p.crease,
       0.16,
       0.91,
     );
@@ -462,8 +511,20 @@ function depositDough(emit) {
     if (p.leg) {
       // Keep bends, claws and tapered tips distinct even when two legs are close.
       const r = 10 + 4 * p.blend;
-      const color = mix(0.095 + 0.19 * p.hue + 0.145 * p.roe, 0.15 + 0.4 * p.hue, p.blend);
-      emit(p.x, p.y - 0.65 - 1.8 * p.blend, p.mass * (100 / (r * r)), p.height, color, p.dent, r);
+      const color = mix(
+        0.095 + 0.19 * p.hue + 0.145 * p.roe,
+        0.15 + 0.4 * p.hue,
+        p.blend,
+      );
+      emit(
+        p.x,
+        p.y - 0.65 - 1.8 * p.blend,
+        p.mass * (100 / (r * r)),
+        p.height,
+        color,
+        p.dent,
+        r,
+      );
       continue;
     }
     const base = 0.51 * (1 - p.mixDepth);
@@ -478,12 +539,23 @@ function depositDough(emit) {
         p.baseX,
         p.baseY - 1,
         base * p.mass,
-        0.56 - 0.11 * p.dent - 0.24 * (p.baseDent || 0) + 0.22 * (p.baseFold || 0),
+        0.56 -
+          0.11 * p.dent -
+          0.24 * (p.baseDent || 0) +
+          0.22 * (p.baseFold || 0),
         0.119 + 0.162 * p.hue + 0.91 * p.roe,
         p.baseDent || 0,
       );
     // The upper skin bunches into a tighter lip than the packed layer.
     const r = 16.2 + 2.8 * p.mixDepth;
-    emit(p.x, p.y - 2.8, ((1 - base) * p.mass * 361) / (r * r), p.height, tint, p.dent, r);
+    emit(
+      p.x,
+      p.y - 2.8,
+      ((1 - base) * p.mass * 361) / (r * r),
+      p.height,
+      tint,
+      p.dent,
+      r,
+    );
   }
 }

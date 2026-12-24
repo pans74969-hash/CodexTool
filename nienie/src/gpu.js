@@ -13,17 +13,22 @@ function createRenderer(target) {
     const s = gl.createShader(type);
     gl.shaderSource(s, code);
     gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+      throw Error(gl.getShaderInfoLog(s));
     return s;
   }
   function pipeline(v, f) {
     const p = gl.createProgram();
-    for (const s of [compile(gl.VERTEX_SHADER, v), compile(gl.FRAGMENT_SHADER, f)]) {
+    for (const s of [
+      compile(gl.VERTEX_SHADER, v),
+      compile(gl.FRAGMENT_SHADER, f),
+    ]) {
       gl.attachShader(p, s);
       gl.deleteShader(s);
     }
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS))
+      throw Error(gl.getProgramInfoLog(p));
     const names = {};
     for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
       const name = gl.getActiveUniform(p, i).name;
@@ -45,21 +50,53 @@ function createRenderer(target) {
     for (const v of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
       gl.texParameteri(t, v, gl.CLAMP_TO_EDGE);
     if (source) gl.texImage2D(t, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    else gl.texImage2D(t, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    else
+      gl.texImage2D(
+        t,
+        0,
+        gl.RGBA8,
+        size,
+        size,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        null,
+      );
     return tex;
   }
   function buffer(size, depth = false, floating = false) {
     const fb = gl.createFramebuffer(),
       tex = texture(null, size);
     if (floating)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, size, size, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA16F,
+        size,
+        size,
+        0,
+        gl.RGBA,
+        gl.HALF_FLOAT,
+        null,
+      );
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      tex,
+      0,
+    );
     if (depth) {
       const rb = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, size, size);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+      gl.framebufferRenderbuffer(
+        gl.FRAMEBUFFER,
+        gl.DEPTH_ATTACHMENT,
+        gl.RENDERBUFFER,
+        rb,
+      );
     }
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
       throw Error("Missing render target");
@@ -68,7 +105,16 @@ function createRenderer(target) {
   const table = texture(back.canvas),
     filmTex = texture(film.canvas),
     crackTex = texture(cracks.canvas);
-  const powder = buffer(400, false, !!gl.getExtension("EXT_color_buffer_float")),
+  const powder = buffer(
+      400,
+      false,
+      !!gl.getExtension("EXT_color_buffer_float"),
+    ),
+    juiceField = buffer(
+      400,
+      false,
+      !!gl.getExtension("EXT_color_buffer_float"),
+    ),
     surface = buffer(800),
     rigid = buffer(800, true),
     blur = buffer(180);
@@ -95,7 +141,9 @@ function createRenderer(target) {
   const n = noise.createImageData(512, 512);
   for (let y = 0, i = 0; y < 512; y++)
     for (let x = 0; x < 512; x++, i += 4) {
-      const a = Math.sin(0.124 * y + 0.021 * x + 0.9 * Math.sin(x * 0.045) + Math.sin(0.063 * y));
+      const a = Math.sin(
+        0.124 * y + 0.021 * x + 0.9 * Math.sin(x * 0.045) + Math.sin(0.063 * y),
+      );
       const b = Math.sin(0.139 * x + 0.012 * y + 0.53 * Math.cos(y * 0.021));
       n.data[i] = artRange(45, 211) + a * 39;
       n.data[i + 1] = artRange(45, 211) + b * 38;
@@ -164,6 +212,19 @@ function createRenderer(target) {
       out[j++] = tint;
       out[j++] = dent;
       out[j++] = radius;
+    });
+    points.submit(j, gl.POINTS);
+    use(deposit, juiceField, {});
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    j = 0;
+    depositRoe((x, y, r, mass, blend, oil) => {
+      out[j++] = x;
+      out[j++] = y;
+      out[j++] = mass / 0.054;
+      out[j++] = blend;
+      out[j++] = oil;
+      out[j++] = 0;
+      out[j++] = r;
     });
     points.submit(j, gl.POINTS);
     gl.disable(gl.BLEND);
@@ -243,7 +304,9 @@ function createRenderer(target) {
       vertex(...p, mat, shade);
       vertex(...q, mat, shade);
       if (a.dead) {
-        const k = 0.66 + 0.26 * Math.sin(a.angle + Math.atan2(q[1] - p[1], q[0] - p[0]));
+        const k =
+          0.66 +
+          0.26 * Math.sin(a.angle + Math.atan2(q[1] - p[1], q[0] - p[0]));
         vertex(p[0], p[1], p[2], 0, 1, 4, k);
         vertex(q[0], q[1], q[2], 1, 1, 4, k);
         vertex(p[0] + dx, p[1] + dy, p[2] - wall, 0, 0, 4, k);
@@ -273,7 +336,8 @@ function createRenderer(target) {
         vertex(X, Y, depth, p[2] + u, p[3] + v, 9, a.angle);
       }
     }
-    if (brokenAt === null) sprite(200, 200, 21, 200, 200, 0, 400, 400, 400, 400, 0, 1);
+    if (brokenAt === null)
+      sprite(200, 200, 21, 200, 200, 0, 400, 400, 400, 400, 0, 1);
     if (brokenAt !== null || legVertices.length) {
       if (brokenAt !== null) for (const a of cells) tile3D(a);
       for (const p of chips) {
@@ -312,7 +376,15 @@ function createRenderer(target) {
     if (crackVersion !== savedCracks) {
       savedCracks = crackVersion;
       gl.bindTexture(gl.TEXTURE_2D, crackTex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, cracks.canvas);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        cracks.canvas,
+      );
     }
     drawFilling();
     vi = 0;
@@ -334,6 +406,7 @@ function createRenderer(target) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     use(sheet, null, {
       ...layers,
+      roeTex: juiceField.tex,
       relief: blur.tex,
       bottom: table,
       cover: filmTex,

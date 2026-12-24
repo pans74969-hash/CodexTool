@@ -160,6 +160,7 @@ const surfaceFS = `#version 300 es
 precision highp float;
 uniform sampler2D field;
 uniform sampler2D solid;
+uniform sampler2D roeTex;
 uniform sampler2D bottom;
 uniform sampler2D cover;
 uniform sampler2D relief;
@@ -265,6 +266,25 @@ void main(){
    piece=mix(piece,piece*vec3(1.08,.84,.64),.35*blur.b);
    c=mix(c,piece,solidMask*(1.-.29*immersed));
 
+ }
+ // Glossy meniscus over the fractured shell, under the printed plastic.
+ vec3 juice=texture(roeTex,q).rgb;
+ if(juice.r>.018){
+   float stirred=clamp(juice.g/juice.r,0.,1.);
+   float oil=clamp(juice.b/juice.r,0.,1.);
+   vec2 dn=vec2(texture(roeTex,q+ex).r-texture(roeTex,q-ex).r,
+                texture(roeTex,q+ex.yx).r-texture(roeTex,q-ex.yx).r);
+   vec3 jn=normalize(vec3(-dn*4.8/(.41+juice.r)-slope*.85,1.));
+   float edge=smoothstep(.025,.22,juice.r);
+   float lit=dot(jn,normalize(vec3(-.48,-.58,.8)));
+   vec3 custard=mix(vec3(.86,.265,.008),vec3(1.,.695,.035),.28+.39*oil+.31*edge);
+   custard*=.84+.30*lit;
+   float wet=glint(jn,normalize(vec3(-.35,-.37,1.)),35.);
+   wet+=.58*glint(jn,normalize(vec3(.34,-.26,1.)),72.);
+   custard+=vec3(.96,.85,.52)*wet;
+   vec3 marbled=mix(c*vec3(1.14,1.06,.91),vec3(1.,.68,.18),.55+.28*oil);
+   float mask=smoothstep(.018,.13,juice.r)*(1.-.53*smoothstep(.65,.98,shell.a));
+   c=mix(c,mix(custard,marbled,stirred),mask);
  }
  float inBag=smoothstep(.45,.78,bg.a);
  // The print and the seams stay on the pouch while the sheet bows around

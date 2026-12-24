@@ -7,6 +7,7 @@ const game = [
   "fragments",
   "legs",
   "dough",
+  "roe",
   "paint",
   "pack",
   "shaders",
