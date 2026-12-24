@@ -4,8 +4,12 @@ render_mode unshaded, blend_disabled;
 uniform vec4 planes[96];
 uniform int count;
 uniform int kind;
+uniform vec2 axes=vec2(1.);
 uniform vec4 ramp[9];
 uniform vec4 fire[4];
+// The seasonal alexandrite has separate daylight and tungsten responses.
+uniform vec4 tungsten[9];
+uniform float lamplight = 0.;
 uniform float ior;
 uniform mat3 view_to_cut;
 uniform float phase;
@@ -19,11 +23,14 @@ uniform float shadow_scale = 1.;
 uniform bool workshop = false;
 uniform float girdle_radius = 2.;
 uniform float feed_offset = 0.;
+uniform float inverse_focal = 0.;
 // Offcuts dissolve into pixels at the work area's edges, before the HUD.
 uniform float offcut_y = -500.;
+uniform int lap_face = -1;
 uniform float show_facet = 0.;
 uniform float facet_gloss[57];
 uniform float reveal = 0.;
+uniform float release_light = 0.;
 // Additional half-spaces for the uncut crystal and any permanent overcuts.
 uniform bool journey = false;
 uniform vec4 limits[28];
@@ -58,9 +65,9 @@ vec3 crust_normal(int i) {
 }
 
 vec4 raw_span(vec3 p,vec3 d,float grow) {
-	vec3 axes=stock+vec3(grow);
-	vec3 q=p/axes;
-	vec3 v=d/axes;
+	vec3 bounds=stock+vec3(grow);
+	vec3 q=p/bounds;
+	vec3 v=d/bounds;
 	float a=dot(v,v), b=dot(q,v);
 	float disc=b*b-a*(dot(q,q)-1.);
 	if (disc<0.) return vec4(1.,-1.,-1.,-1.);
@@ -194,6 +201,8 @@ vec3 crust(vec3 p,int id) {
 	return tone;
 }
 
+#include "res://workshop/mineral_body.gdshaderinc"
+
 vec3 unfinished(vec3 p,int id) {
 	vec3 n=limits[id].xyz;
 	vec3 v=transpose(view_to_cut)*n;
@@ -209,7 +218,20 @@ vec3 unfinished(vec3 p,int id) {
 		if(i!=id) edge=min(edge,limits[i].w-dot(limits[i].xyz,p));
 	}
 	if(edge*scale_px<.62) value+=1.65;
-	return mix(ramp[clamp(int(floor(value+.5)),0,8)].rgb,vec3(.87,.86,.91),.14);
+	// A glancing reflection on exposed faces as the rough turns in air.
+	if(release_light>0.) {
+		float spec=dot(v,normalize(vec3(-.48,-.36,.8)));
+		value+=release_light*(.6+3.1*smoothstep(.78,.97,spec));
+	}
+	if(kind==0 || kind==6 || kind==12 || kind==8 || kind==1 || kind==4 || kind==14 || kind==11){
+		float line=(kind==6 || kind==0) ? p.y : ((kind==12) ? p.z : p.x+.32*p.z);
+		if(fract(line*13.+.032*band)<.21) value-=.86;
+	}
+	if(kind==2 || kind==11) value+=p.y*.65;
+	vec3 raw=zoned(p,tone(value),value*.12);
+	if(kind>=18 && kind!=28) raw=mix(raw,material_body(p,view_to_cut[2],0.)*(.51+.1*value),.73);
+	if(kind>=18) raw=rind(p,raw,value);
+	return mix(raw,vec3(.87,.86,.91),.14);
 }
 
 float gloss_at(int id) {
@@ -223,6 +245,8 @@ vec3 matte_cut(vec3 p,int id) {
 	float light=dot(v,normalize(vec3(-.54,-.79,.82)))+.28*(glint_id(n*15.)-.5);
 	int k=clamp(int(floor(light*2.7+3.7)),1,7);
 	vec3 c=mix(ramp[k].rgb,vec3(.84,.84,.86),.23);
+	c=zoned(p,c,float(k)*.125);
+	if(kind>=18 && kind!=28) c=mix(c,material_body(p,view_to_cut[2],0.)*(.56+.09*float(k)),.69);
 	if (workshop) {
 		// Keep the gallery's unpolished color steps, with restrained scuff
 		// marks fixed to each facet, including the horizontal table.
@@ -236,6 +260,19 @@ vec3 matte_cut(vec3 p,int id) {
 	}
 	float edge=seam(p,id)*max(.4,v.z);
 	if (edge<.55) c=ramp[8].rgb;
+	// The free pass lights only the visible polygons being ground together.
+	if (journey && lap_face==-3 && cut_age[id]>0.) {
+		float amount=cut_age[id];
+		// A pale, solid patch follows the advancing plane, even where
+		// its boundary is still formed by the irregular raw crystal.
+		for(int i=0;i<28;i++) {
+			if(i>=limit_count) break;
+			edge=min(edge,(limits[i].w-dot(limits[i].xyz,p))*scale_px);
+		}
+		vec3 pale=mix(ramp[8].rgb,WHITE,.48);
+		vec3 facet_tint=edge<1.05 ? WHITE : mix(c,pale,.59);
+		c=mix(c,facet_tint,amount);
+	}
 	if (workshop && id==count-1 && show_facet>0.)
 		c=mix(c,fire[0].rgb,show_facet*(edge<.84 ? .95 : .23));
 	if (carving) {
@@ -260,6 +297,7 @@ float studio(vec3 w) {
 
 vec3 crystal(vec3 hit, vec3 dir, int entry) {
 	vec3 normal=planes[entry].xyz;
+	if(kind>=18 && kind!=28) return cabochon(hit,dir,normal);
 	mat3 to_view=transpose(view_to_cut);
 	vec3 surf=to_view*reflect(dir,normal);
 	vec3 d=refract(dir,normal,1./ior);
@@ -305,24 +343,55 @@ vec3 crystal(vec3 hit, vec3 dir, int entry) {
 	if (kind==1) level+=.11*cos((abs(p.x)+.22*p.y)*13.0+1.6*d.z);
 	if (kind==2) level+=.11*hit.y-.06*p.x;
 	if (kind==3) level=.55+(level-.51)*1.34+.16*(source-.5);
+	float warm=0.;
+	if (kind==5) {
+		// Rays exiting towards the string of bulbs pick up warm light
+		// earlier. Reflected paths stay distinct through the transition.
+		vec3 exit_ray=to_view*d;
+		float lamp=dot(exit_ray,normalize(vec3(.58,-.74,.36)));
+		float bias=.245*lamp+.34*(zone-.5)+.09*(surf.x+p.y*.65);
+		warm=smoothstep(.385,.615,lamplight+bias*4.*lamplight*(1.-lamplight));
+		level=.49+(level-.445)*1.19+.14*(source-.5);
+		level+=warm*(.31*smoothstep(.68,.99,lamp)-.032);
+	}
 	float bar=surf.x*.78+surf.y*.59+.27*surf.z+.12;
 	float band=abs(bar+.52*dot(hit,vec3(.7,.4,-.55)));
 	level+=.11*(1.-smoothstep(.05,.26,band));
 	int idx=clamp(int(floor(level*8.4+.63)),0,8);
-	vec3 col=ramp[idx].rgb;
+	vec3 col=zoned(hit,ramp[idx].rgb,level);
+	if(kind==8) col=mix(col,col.bgr*vec3(.78,.62,1.)+vec3(.08,.01,.46),.59*smoothstep(-.44,.4,dir.x+surf.y*.17));
+	if(kind==16) col=mix(col,tone(level*8.).bgr*vec3(.96,1.,.52),.77*smoothstep(-.18,.52,dir.x+.39*d.x));
+	if(kind==14) col*=vec3(.99,1.-.37*abs(hit.y),1.);
+	if(kind==15 && zone<.1 && mark>.48) col=mix(col,vec3(.44,.92,1.),.74);
+	if(kind==28){
+		float copper=glint_id(floor(hit*31.));
+		if(copper>.867) col=mix(vec3(.75,.24,.08),vec3(1.,.95,.69),smoothstep(-.44,.76,sin(copper*94.+dir.x*14.)));
+	}
+	vec3 bright=ramp[7].rgb;
+	vec3 rim=ramp[8].rgb;
+	if(kind==5){
+		col=mix(col,tungsten[idx].rgb,warm);
+		bright=mix(bright,tungsten[7].rgb,warm);
+		rim=mix(rim,tungsten[8].rgb,warm);
+		if (zone<.075 && idx>2) col=mix(col,fire[warm>.5 ? 1 : 0].rgb,.63);
+	}
 	// A thin ghost at the first internal junction, independent of crown edges.
-	if (internal_edge<.45) col=mix(col,ramp[7].rgb,.58);
+	if (internal_edge<.45) col=mix(col,bright,.58);
 	float flash=dot(surf,normalize(vec3(-.39,-.81,.43)));
 	float strip=abs(dot(hit,vec3(.42,.76,.12))+.63*surf.x+.25);
-	if ((flash>.904 && strip<.26) || (band<.062 && surf.y<.25)) col=ramp[7].rgb;
+	if ((flash>.904 && strip<.26) || (band<.062 && surf.y<.25)) col=bright;
 	if ((flash>.969 && strip<.14) || (band<.031 && surf.y<.1)) col=WHITE;
 	if (kind==3 && ((zone<.136 && mark>.26) || (internal_edge<.90 && zone>.72))) {
 		col=fire[clamp(int(mark*4.),0,3)].rgb;
 	}
-	if (kind!=3 && internal_edge<.50 && zone>.78) col=fire[2].rgb;
+	if (kind!=3 && internal_edge<.50 && zone>.78) col=fire[warm>.5 ? 3 : 2].rgb;
+	if(kind==5 && internal_edge<.79 && zone<.34 && surf.y<.35){
+		// Small echoes of the green and red bulbs follow the pavilion.
+		col=mix(col,mix(tungsten[6].rgb,ramp[6].rgb,warm),.67*lamplight);
+	}
 	float ridge=edge*max(.44,facing);
-	if (ridge<.42 && zone>.14) col=mix(col,ramp[8].rgb,.56);
-	if (ridge<.48 && surf.y<-.27) col=ramp[8].rgb;
+	if (ridge<.42 && zone>.14) col=mix(col,rim,.56);
+	if (ridge<.48 && surf.y<-.27) col=rim;
 	if (ridge<.72 && flash>.86) col=WHITE;
 	if (clarity<1.) col=mix(ramp[5].rgb,col,clarity);
 	return col;
@@ -379,8 +448,11 @@ void fragment() {
 	bool covered=false;
 	// The blank and its ink outline extend past the finished cut's bounding circle.
 	if (journey || dot(screen,screen)<(carving ? 2.45 : 1.93)) {
-		vec3 dir=view_to_cut*vec3(0.,0.,-1.);
-		vec3 eye=view_to_cut*vec3(screen,3.);
+		// A fixed pinhole looking down the lap spindle. The ray crosses
+		// the workpiece centre plane at screen, then diverges with depth.
+		vec2 slope=(pixel-center)*inverse_focal;
+		vec3 dir=view_to_cut*normalize(vec3(slope,-1.));
+		vec3 eye=view_to_cut*vec3(screen-3.*slope,3.);
 		vec4 hit=span_of_stone(eye,dir,0.);
 		if (hit.x<=hit.y) {
 			covered=true;
@@ -412,6 +484,20 @@ void fragment() {
 				col=front>0. ? matte_cut(p,face) : crystal(p,dir,face);
 				if (abs(front)<.17) col=ramp[7].rgb;
 				if (abs(front)<.093 || abs(front-.245)<.014) col=WHITE;
+			}
+			// Light only the visible surface currently touching the lap. The
+			// ray's face ID follows the growing polygon even through the heart cleft.
+			if (journey && ((lap_face>=0 && face==lap_face) || (lap_face==-2 && face==-30))) {
+				float edge=face>=0 ? seam(p,face) : 0.;
+				for(int i=0;i<28;i++){
+					if(i>=limit_count) break;
+					edge=min(edge,(limits[i].w-dot(limits[i].xyz,p))*scale_px);
+				}
+				vec3 glint=polish>0. ? vec3(.78,.99,1.) : vec3(1.,.87,.53);
+				float streak=fract((pixel.x+.24*pixel.y)*.029+phase*3.8);
+				col=mix(col,glint,.18+.24*step(.85,streak));
+				if(edge<1.22) col=mix(glint,WHITE,.55);
+				if(edge<2.7 && glint_id(vec3(pixel,floor(phase*23.)))>.86) col=WHITE;
 			}
 		} else {
 			vec4 bigger=span_of_stone(eye,dir,1.07/scale_px);

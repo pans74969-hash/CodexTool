@@ -1,19 +1,15 @@
-extends RefCounted
+extends "res://workshop/mineral_catalog.gd"
+const World=preload("res://workshop/mineral_cuts.gd")
 
 const Cuts = preload("res://gallery/cuts.gd")
 const Brilliant = preload("res://workshop/round_brilliant.gd")
-const NAMES := ["红宝石","祖母绿","紫水晶","钻石","海蓝宝"]
-const HOSTS := ["大理岩","云母片岩","玄武岩晶洞","金伯利岩","伟晶岩"]
-const SHAPES := ["心形","阶梯形","梨形","圆明亮式","长方阶梯形"]
-const ROCKS := [
-	"47354b 69485b 906975 b28b8d cfa8a3 e3c1b3 f3d9c6 fcead7 fff9eb",
-	"171d31 233139 2c4344 415555 617270 8f998d adb4a4 d4d7bb fff0d3",
-	"191628 252138 39364b 504960 6b6374 857e91 a59cae c6bdca f2e2ed",
-	"201f33 33324b 424864 596180 6d7d9d 909fbf b1c3db d0e2fa eef8ff",
-	"312840 504359 796272 9e8180 bda192 d6bda8 eacfb5 f3e4d4 fff9ed"
-]
+const ALEXANDRITE:=5
+const DAY:="07223b 043f4a 005554 007258 009f71 19c590 50e5b4 9affe1 eefff1"
+const NIGHT:="1e1034 420e47 680d51 940e51 c31553 e62660 ff5683 ff9ca5 fff0d6"
 const AQUA := "103653 165774 297f9f 49a8c3 6cc6de a4e2f3 c7f2fc effaff ffffff"
 const STEPS := 6
+const STATION_STEPS := 4
+var sections: int
 const SCALE := 41.
 var kind: int
 var finish: PackedVector4Array
@@ -31,14 +27,63 @@ static func colors(s: String) -> PackedColorArray:
 	for code in s.split(" "): result.append(Color(code))
 	return result
 
+static func configure_alexandrite(m:ShaderMaterial) -> void:
+	# Stretch the brilliant's supporting planes into a vertical oval.
+	# Normalize the planes again so edge widths and ray lengths are preserved.
+	var cut:=Cuts.new()
+	cut.brilliant()
+	for j in cut.faces.size():
+		var p:=cut.faces[j]
+		p.x/=.92
+		p.y/=1.10
+		p.z/=.95
+		cut.faces[j]=p/Vector3(p.x,p.y,p.z).length()
+	m.set_shader_parameter("count",cut.faces.size())
+	cut.faces.resize(Cuts.MAX_PLANES)
+	m.set_shader_parameter("planes",cut.faces)
+	m.set_shader_parameter("kind",ALEXANDRITE)
+	m.set_shader_parameter("ior",1.75)
+	m.set_shader_parameter("ramp",colors(DAY))
+	m.set_shader_parameter("tungsten",colors(NIGHT))
+	m.set_shader_parameter("fire",colors("74deff ff8855 a6ffdb ffcb91"))
+	m.set_shader_parameter("lamplight",0.)
+
+static func lamp_response(t:float) -> float:
+	# Linger in mixed light so the viewer can see both colours.
+	var u:=2.*t-1.
+	return .5+u*(.29+.21*u*u)
+
+static func oval_pose(t:float) -> Basis:
+	var swing:=.49*sin(.86*t-.54)
+	var tilt:=.19+.16*cos(1.16*t)
+	return Basis(Vector3.BACK,-.17+.11*sin(.51*t))*Basis(Vector3.RIGHT,tilt)*Basis(Vector3.UP,swing)
+
 static func configure(m: ShaderMaterial, gem: int) -> void:
+	if gem>=6:
+		var cut:=World.new()
+		cut.design(gem)
+		assert(cut.faces.size()<=Cuts.MAX_PLANES)
+		m.set_shader_parameter("count",cut.faces.size())
+		cut.faces.resize(Cuts.MAX_PLANES)
+		m.set_shader_parameter("planes",cut.faces)
+		m.set_shader_parameter("kind",gem)
+		m.set_shader_parameter("ior",INDEX[gem-6])
+		var ramp:=colors(TONES[gem-6])
+		m.set_shader_parameter("ramp",ramp)
+		m.set_shader_parameter("fire",PackedColorArray([ramp[4],ramp[6],ramp[7],ramp[8]]))
+		m.set_shader_parameter("axes",cut.axes)
+		return
+	if gem==ALEXANDRITE:
+		configure_alexandrite(m)
+		return
 	Cuts.new().configure(m,1 if gem==4 else gem)
 	if gem==4:
 		m.set_shader_parameter("ramp",colors(AQUA))
 		m.set_shader_parameter("fire",colors("4eb6d5 86e0f6 b5f5fd e9fcff"))
 		m.set_shader_parameter("ior",1.58)
 
-func _init(m: ShaderMaterial, gem: int) -> void:
+func _init(m: ShaderMaterial, gem: int, section_count:=STEPS) -> void:
+	sections=section_count
 	mat=m
 	kind=gem
 	configure(mat,kind)
@@ -63,8 +108,12 @@ func _init(m: ShaderMaterial, gem: int) -> void:
 	faces=finish.size()
 	for i in faces:
 		var n:=normal(i)
-		var section:=posmod(roundi(atan2(n.y,n.x)*3./PI),STEPS)
-		if absf(n.z)>.999: section=5 if n.z>0. else 3
+		# Assign each face once around the stone. Keep diagonal facets on
+		# the same side of each quadrant boundary despite float rounding.
+		var azimuth:=atan2(n.y,n.x)*sections/TAU
+		var sector:=floori(azimuth+.50001) if sections==STATION_STEPS else roundi(azimuth)
+		var section:=posmod(sector,sections)
+		if absf(n.z)>.999: section=sections-1 if n.z>0. else sections/2
 		groups.append(section)
 	raw=blank()
 	finish.resize(Cuts.MAX_PLANES)
@@ -79,7 +128,30 @@ func _init(m: ShaderMaterial, gem: int) -> void:
 	hull=vertices(cuts,true)
 
 func blank() -> PackedVector4Array:
+	if kind>=6:
+		var mineral:=World.new()
+		mineral.grow(kind)
+		# Every rough face must enclose the actual final hull, even on a tilted prism.
+		var target:=vertices(finish,false)
+		for i in mineral.faces.size():
+			var f:=mineral.faces[i]
+			f.w=maxf(f.w,reach(target,Vector3(f.x,f.y,f.z))+.048)
+			mineral.faces[i]=f
+		return mineral.faces
 	var stock:=Cuts.new()
+	if kind==ALEXANDRITE:
+		# Prismatic stock with a bevelled termination and room for the oval.
+		# Keep at least eight slots free for chips from the heavy hammer.
+		for i in 8:
+			var n:=Vector2.from_angle(TAU*i/8.+.093)
+			var d:=1.16+.042*cos(i*2.4)
+			stock.plane(n,0.,d)
+			if i%2==1:
+				stock.plane(n,1.16,d+.78)
+				stock.plane(n,-1.08,d+.76)
+		stock.plane(Vector2.ZERO,1.,1.30)
+		stock.plane(Vector2.ZERO,-1.,1.24)
+		return stock.faces
 	if kind==3:
 		# The entire finished brilliant fits between the eight natural faces.
 		for x in [-1.,1.]:
@@ -176,7 +248,15 @@ func finished_preview() -> void:
 	hull=vertices(finish,false)
 
 func display_size() -> float:
+	if kind>=6:
+		var axes:Vector2=mat.get_shader_parameter("axes")
+		return 52./maxf(axes.x,axes.y)
+	if kind==ALEXANDRITE: return 51.
 	return 47. if kind==4 else float(Cuts.GEMS[kind].size)
 
 func presentation(t: float) -> Basis:
+	if kind>=6:
+		var roll:=.13*sin(kind*2.31)+.12*sin(t*.65)
+		return Basis(Vector3.BACK,roll)*Basis(Vector3.RIGHT,.14+.18*cos(t*.97))*Basis(Vector3.UP,.51*sin(t*.94-.66))
+	if kind==ALEXANDRITE: return oval_pose(t)
 	return preload("res://gallery/gem_art.gd").orientation(1 if kind==4 else kind,t)

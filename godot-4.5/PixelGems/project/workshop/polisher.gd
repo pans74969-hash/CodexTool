@@ -29,8 +29,10 @@ var footprint := Vector2.ZERO
 var progress := 0.
 var reveal := 0.
 var center_clearance: float
+var lap_basis:=Basis.IDENTITY
 
-func _init(plan: Piece,clearance: float,quick: bool) -> void:
+func _init(plan: Piece,clearance: float,quick: bool,lap:=Basis.IDENTITY) -> void:
+	lap_basis=lap
 	total = plan.faces
 	fast = quick
 	radius = plan.display_size()
@@ -60,7 +62,7 @@ func _init(plan: Piece,clearance: float,quick: bool) -> void:
 				var axis := Vector3(n.y,-n.x,0.).normalized()
 				front = axis.rotated(n,.85 if n.z<0. else -.88)
 			var right := n.cross(front).normalized()
-			var pose := Basis(right,n,right.cross(n)).transposed()
+			var pose := lap_basis*Basis(right,n,right.cross(n)).transposed()
 			if not order.is_empty():
 				var turn := poses[-1].get_rotation_quaternion().angle_to(pose.get_rotation_quaternion())
 				# Allow a longer lift for flipping from pavilion to crown.
@@ -117,14 +119,14 @@ func advance(dt: float) -> void:
 		var u := (elapsed-start[index])/(end[index]-start[index])
 		gloss[order[index]] = smoothstep(0.,1.,u)
 		progress = (index+u)/float(total)
-	var toward_lap := view.transposed()*Vector3(0.,1.,0.)
+	var toward_lap := view.transposed()*lap_basis.y
 	var height := 0.
 	footprint = Vector2(100.,-100.)
 	for p in hull: height = maxf(height,p.dot(toward_lap))
 	if contact:
 		for p in hull:
 			if height-p.dot(toward_lap)>.0001: continue
-			var x := (view*p).x*radius
+			var x := (view*p).dot(lap_basis.x)*radius
 			footprint.x = minf(footprint.x,x)
 			footprint.y = maxf(footprint.y,x)
 	drop = (center_clearance-height*radius)*(1.-lift)
@@ -151,3 +153,14 @@ func advance_sweep(dt: float) -> void:
 		var x:=(view*p).x*radius
 		footprint.x=minf(footprint.x,x)
 		footprint.y=maxf(footprint.y,x)
+
+# One simultaneous polish. The shader's reveal sweep travels over every facet.
+func flash(dt:float) -> void:
+	const FLASH_TIME:=.34
+	elapsed=minf(duration,elapsed+dt*duration/FLASH_TIME)
+	var u:=elapsed/duration
+	reveal=smoothstep(0.,1.,u)
+	progress=smoothstep(.0,.72,u)
+	for face in order: gloss[face]=progress
+	view=initial.slerp(final_view,reveal)
+	if u>=1.: index=total
