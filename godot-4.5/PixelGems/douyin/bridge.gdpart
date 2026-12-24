@@ -1,0 +1,40 @@
+	if OS.has_feature("web") and tray and tray.archive.bridge:
+		web_event=JavaScriptBridge.create_callback(_host_event)
+		var surface:=get_window().size
+		tray.archive.bridge.attach(web_event,surface.x,surface.y)
+		get_viewport().size_changed.connect(_resize_host.call_deferred)
+		await RenderingServer.frame_post_draw
+		tray.archive.bridge.ready()
+
+func _resize_host() -> void:
+	var surface:=get_window().size
+	tray.archive.bridge.resize(surface.x,surface.y)
+
+func _host_event(args:Array) -> void:
+	match args[0]:
+		"state":
+			cancel_pointer()
+			set_hidden(not args[1])
+		"layout":
+			cancel_pointer()
+			var screen:=get_viewport_rect().size
+			var factor:=get_viewport().get_stretch_transform().get_scale().x
+			var box:=Rect2(Vector2(args[1],args[2])*screen,Vector2(args[3],args[4])*screen)
+			var zoom:=minf(box.size.x/216.,box.size.y/288.)
+			if tray:
+				tray.fit_height(box.size.y/zoom)
+			scale=Vector2.ONE*zoom
+			position=((box.get_center()-Vector2(108,144)*zoom)*factor).round()/factor
+		"archive":
+			var data:Variant=Marshalls.base64_to_variant(args[1],false)
+			if not data is Array or not data.all(tray.archive.valid): return
+			var pending:bool=not tray.archive.entries.is_empty()
+			tray.archive.entries=data+tray.archive.entries
+			tray.restore_pool()
+			if pending: tray.archive.save()
+			if case_available() and pointer==-2:
+				tray.resume_floor()
+				stage=Stage.CHOOSE
+				refresh()
+			tray.archive.bridge.accept()
+

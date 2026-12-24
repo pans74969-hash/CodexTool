@@ -13,10 +13,10 @@ func verify(ok: bool,label: String) -> void:
 		failures+=1
 		push_error(label)
 
-func tap(aim: float=0.) -> void:
+func tap(aim: float=0.,pos:=Vector2(105,278)) -> void:
 	g.cursor=aim
 	var e:=InputEventScreenTouch.new()
-	e.position=Vector2(105,278)
+	e.position=pos
 	e.pressed=true
 	g._input(e)
 	e.pressed=false
@@ -86,7 +86,7 @@ func precise_round(gem: int, fps: int) -> void:
 			verify(p.dot(n)<=piece.finish[i].w+.0005,"uncut face %d on gem %d"%[i,gem])
 
 func feed_round(gem:int) -> void:
-	g.reset(gem)
+	g.reset(gem,true)
 	g.pointer_down(2,Vector2(72,96))
 	g.pointer_move(2,Vector2(140,91))
 	g.pointer_up(2,Vector2(140,91))
@@ -96,11 +96,18 @@ func feed_round(gem:int) -> void:
 	g.pointer_up(2,Vector2(72,96))
 	verify(g.stage==Stage.MINE,"long press in feed")
 	tap()
+	for frame in 11: g.tick(1./60.)
+	verify(g.fall.blocks.size()==2,"paired wall fractures")
+	for frame in 2: g.tick(1./60.)
+	var moving:=0
+	for b in g.fall.blocks:
+		if b.time>0.: moving+=1
+	verify(moving==1,"second wall should break after the first")
 	reach(Stage.MINE)
 	verify(g.taps==2,"two side walls")
 	var original:=g.piece
 	g.show_page("detail")
-	verify(g.taps==2 and g.piece==original,"mine handoff")
+	verify(g.taps==2 and g.piece==original and g.enclosed,"mine handoff")
 	g.show_page("feed")
 	tap()
 	reach(Stage.AIM)
@@ -134,12 +141,24 @@ func run() -> void:
 	root.add_child(g)
 	g.set_process(false)
 	g.show_page("feed")
+	g.reset(0)
+	g.next_stone()
+	verify(g.enclosed and not g.get_node("Stone").visible,"feed mystery stone")
+	g.next_stone()
+	verify(not g.enclosed and g.get_node("Stone").visible,"feed exposed stone")
 	for gem in Game.CHOICES:
 		for fps in [20,30,60]: precise_round(gem,fps)
 		feed_round(gem)
 	g.show_page("detail")
-	tap()
+	tap(0.,g.seam.target())
 	reach(Stage.MINE)
+	g.show_page("feed")
+	verify(g.taps==0 and g.seam.progress==2,"partial mining progress")
+	g.show_page("detail")
+	for i in 8:
+		if g.taps==1: break
+		tap(0.,g.seam.target())
+		reach(Stage.MINE)
 	g.show_page("feed")
 	tap()
 	reach(Stage.MINE)

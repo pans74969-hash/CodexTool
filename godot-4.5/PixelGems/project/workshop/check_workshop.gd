@@ -13,10 +13,10 @@ func check(condition: bool, detail: String) -> void:
 	failures += 1
 	push_error("%s: %s" % [Game.Piece.NAMES[game.kind], detail])
 
-func press() -> void:
+func press(pos:=Vector2(108,235)) -> void:
 	var event := InputEventScreenTouch.new()
 	event.pressed = true
-	event.position = Vector2(108, 235)
+	event.position = pos
 	game._input(event)
 	event.pressed = false
 	game._input(event)
@@ -58,29 +58,66 @@ func drag(mouse: bool) -> void:
 func wait_frames(n: int) -> void:
 	for i in n: game.tick(.05)
 
-func play(gem: int, outcomes: Array) -> void:
-	game.reset(gem)
+func play(gem: int, outcomes: Array,covered:bool=false) -> void:
+	game.reset(gem,covered)
 	var shape := game.piece
 	var final_hull := shape.vertices(shape.finish,false)
 	for f in shape.raw:
 		check(shape.reach(final_hull,Vector3(f.x,f.y,f.z))<=f.w+.0001, "blank too small")
 	drag(true)
+	check(game.get_node("Stone").visible!=covered,"covered crystal visible after rotation")
+	press()
+	check(game.taps==0 and game.orbit==Basis.IDENTITY,"inspect return")
+	var expected:=0
 	for hit in 4:
-		press()
-		if hit==0: wait_frames(5)
-		wait_frames(2)
-		check(game.sound.chisel.stream!=game.sound.strikes[hit], "premature strike")
-		wait_frames(1)
+		var n:=game.seam.required(hit)
+		expected+=n
+		check(game.seam.fine()==(hit>=2),"wrong chisel")
+		for j in n:
+			press(game.seam.target())
+			check(game.stage==Game.Stage.STRIKE,"point did not strike")
+			wait_frames(2)
+			check(game.seam.progress==2*j,"premature impact")
+			wait_frames(1)
+			check(game.seam.progress==2*(j+1),"missing impact")
+			var early:Vector3=game.rock.get_shader_parameter("opening")
+			for block in game.fall.blocks:
+				check(block.node.material.get_shader_parameter("excavation")<hit,"split before crack reached edge")
+			if covered and hit==0: check(not game.get_node("Stone").visible,"premature reveal")
+			wait_frames(3)
+			var grown:Vector3=game.rock.get_shader_parameter("opening")
+			var scars:PackedVector4Array=game.rock.get_shader_parameter("scars")
+			check(scars[2*j].w==1.,"missing contact scar")
+			if j<n-2:
+				check(grown==Vector3.ZERO,"early fracture")
+			elif j==n-2:
+				check(grown.z>0. and grown.y-grown.x<=27.,"missing short check")
+			else:
+				check(early.z<.3 and grown.z==1. and grown.y-grown.x>160.,"missing sudden split")
+			if j<n-1:
+				check(game.num_blows==0 and game.taps==hit,"premature wall split")
+				wait_frames(4)
+				check(game.stage==Game.Stage.MINE and game.seam.progress==2*(j+1),"lost growth")
 		check(game.sound.chisel.stream==game.sound.strikes[hit], "missing strike")
-		check(game.fall.blocks.size()==3,"missing falling rock")
-		check(game.sound.chisel.volume_db==(-13. if hit==1 else -9.),"strike levels")
+		check(game.fall.blocks.is_empty(),"premature release")
+		wait_frames(2)
+		check(game.get_node("Stone").visible,"missing crystal after strike")
+		check(game.fall.blocks.size()==(2 if hit==3 else 1),"wrong number of detached pieces")
+		check(not game.fall.splinters.is_empty(),"no flakes on fracture")
+		for b in game.fall.blocks:
+			check(b.node.material.get_shader_parameter("profiles")==game.seam.profiles,"mismatched fracture")
+		check(game.sound.chisel.volume_db==(-13. if hit==1 or hit>=2 else -9.),"strike levels")
 		wait_frames(7)
+		check(game.host.position==Vector2(0,31),"recoil drift")
+	check(game.seam.precise==expected and game.seam.blows==expected,"mining score")
 	wait_frames(12)
 	check(game.stage==Game.Stage.FREE, "extraction")
-	check(game.fall.blocks.is_empty() and game.fall.gravel.size()==72,"missing rubble")
+	wait_frames(5)
+	check(game.fall.splinters.is_empty() and game.fall.dust.is_empty(),"debris left after extraction")
+	check(game.fall.blocks.is_empty(),"loose slab stuck on bench")
 	drag(false)
 	press()
-	check(game.fall.gravel.is_empty(),"rubble on lap")
+	check(game.fall.splinters.is_empty() and game.fall.dust.is_empty(),"debris on lap")
 	drag(true)
 	for i in 6:
 		var middle: float=Game.TARGETS[i]
@@ -148,6 +185,7 @@ func play(gem: int, outcomes: Array) -> void:
 	check(game.mat.get_shader_parameter("planes")==planes,"polish changed cut depth")
 	drag(true)
 	game.act(Vector2(188,14))
+	check(game.enclosed==covered and game.kind==gem,"replay changed the specimen")
 	check(game.stage==Game.Stage.MINE and game.hits.is_empty() and not game.piece.shallow,"reset")
 
 func run() -> void:
@@ -158,5 +196,22 @@ func run() -> void:
 	for gem in Game.CHOICES:
 		for outcomes in [[0,0,0,0,0,0],[-1,0,1,0,-1,1],[-1,-1,-1,-1,-1,-1],[1,1,1,1,1,1]]:
 			play(gem,outcomes)
-	print("Workshop: 20 cases, %d failures" % failures)
+		play(gem,[0,0,0,0,0,0],true)
+	game.act(Vector2(23,277))
+	check(not game.enclosed and game.kind==3,"exposed diamond slot")
+	game.act(Vector2(192,277))
+	check(game.enclosed and game.kind!=3,"mystery slot")
+	var p:=game.seam.target()
+	press(p+Vector2(22,6))
+	wait_frames(9)
+	check(game.seam.blows==1 and game.seam.progress==0 and game.fall.blocks.is_empty(),"hard rock split")
+	press(game.seam.target()+Vector2(12,0))
+	wait_frames(9)
+	check(game.seam.progress==1 and game.seam.target()!=p,"partial strike")
+	press(game.seam.target()+Vector2(12,0))
+	wait_frames(9)
+	check(game.seam.progress==2 and game.seam.target()!=p,"second partial strike")
+	game.replay()
+	check(game.seam.blows==0 and game.seam.progress==0,"new specimen retained cracks")
+	print("Workshop: 25 cases, %d failures" % failures)
 	quit(1 if failures else 0)

@@ -1,0 +1,44 @@
+var shadow_maps:Array[ImageTexture]=[]
+func cast_floor(surface:Node2D) -> void:
+	if visibility<=0.: return
+	if shadow_maps.is_empty():
+		for blur in [9.,19.]:
+			var img:=Image.create(202,202,false,Image.FORMAT_RGBA8)
+			for y in 202:
+				for x in 202:
+					var r:=Vector2(x-101,y-101).length()
+					var core:=.075*(1.-smoothstep(60.,91.,r))
+					var ring:=.17*(1.-smoothstep(1.,blur,absf(r-73.)))
+					img.set_pixel(x,y,Color("302942",core+ring))
+			shadow_maps.append(ImageTexture.create_from_image(img))
+	var rise:=1.-pow(1.-raised,2.)
+	var retreat:=smoothstep(.20,1.,raised)
+	var center:=Vector2(108.+18.*retreat,157.-12.*rise-111.*retreat)
+	var footprint:=center+LIGHT_DROP*(1.+.81*rise)
+	var size:=Vector2(202,180)
+	for i in 2:
+		var strength:float=visibility*(rise if i else 1.-rise)
+		if strength>.001:
+			surface.draw_texture_rect(shadow_maps[i],Rect2(footprint-size*.5,size),false,Color(1.,1.,1.,strength))
+
+# The same oblique light casts both objects onto the bench.
+const LIGHT_DROP:=Vector2(19.,48.)
+func cast_stone(surface:Node2D,mesh:PackedVector3Array,pose:Basis,center:Vector2,px:float,pressure:float) -> void:
+	if mesh.size()<3: return
+	var points:=PackedVector2Array()
+	var offset:=center+LIGHT_DROP*(.56+.29*pressure)
+	var floor_scale:=px*.86/(1.+.43*pressure)
+	for vertex in mesh:
+		var p:=pose*vertex
+		points.append(Vector2(p.x+.16*p.z,.89*p.y+.40*p.z)*floor_scale)
+	var outline:=Geometry2D.convex_hull(points)
+	if outline.size()<4: return
+	outline.resize(outline.size()-1)
+	# Feather the hull in the plane of the table, behind the gem.
+	for n in 7:
+		var t:=float(n)/6.
+		var spread:=lerpf(1.20,.86,t)+.08*pressure*(1.-t)
+		surface.draw_set_transform(offset,0.,Vector2.ONE*spread)
+		surface.draw_colored_polygon(outline,Color("302942",(.023+.043*t)*(1.-.26*pressure)))
+	surface.draw_set_transform(Vector2.ZERO)
+

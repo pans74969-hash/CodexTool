@@ -31,11 +31,49 @@ strong{font-size:1.38rem;letter-spacing:.12em}
 progress{height:10px;width:min(225px,65vw);accent-color:#197a72}
 #retry{padding:0 32px}
 #retry[hidden]{display:none}
+.winter main{background:radial-gradient(ellipse at center,#344863,#10172c)}
+.winter #studio{background:#17223b;box-shadow:0 0 0 2px #b68b57,0 12px 54px #090f26}
+.winter nav{border-top:0;padding:0 0 10px}
+.winter nav button{background:#fef1d5;color:#19243c;border-color:#efb85e;box-shadow:0 2px 0 #ad7338}
+.winter.preview #mute{display:none}
+.winter:not(.preview) main,.winter:not(.preview) #studio{background:#ece9e3;box-shadow:none}
+.winter:not(.preview) nav{display:none}
+#mineral{position:absolute;top:calc(env(safe-area-inset-top) + min(4vh,32px));left:max(6%,env(safe-area-inset-left));pointer-events:none;color:#27253b;font-size:clamp(16px,5vw,24px);font-weight:600;line-height:1.4}
+#mineral span{display:block;color:#354971;font-size:.88em;font-weight:500;margin-top:2px}
+#mineral{right:max(6%,env(safe-area-inset-right))}
+#worth{position:absolute;top:0;right:0;text-align:right;color:#94521f;font-size:.92em;font-variant-numeric:tabular-nums}
+#worth.final{color:#117b62}
+#worth small{display:block;font-weight:500;font-size:.76em;color:#64677c;margin-top:.26em}
+#formula{white-space:nowrap}
+.wheel-key{margin-top:.48em;background:#128a6a;color:#fffdf5;box-shadow:none;border:0;border-radius:0;clip-path:polygon(7% 0,93% 0,93% 10%,100% 10%,100% 90%,93% 90%,93% 100%,7% 100%,7% 90%,0 90%,0 10%,7% 10%);width:2.85em;height:2.05em;min-height:34px;pointer-events:auto;touch-action:manipulation;font:700 1em/1 monospace}
+.wheel-key{display:inline-flex;vertical-align:top}
+.wheel-key[hidden]{display:none}
+.wheel-key[aria-pressed=false]{background:#dcdce0;color:#566689}
+#infinite:not([hidden]){clip-path:none;border-radius:6px 0 0 6px}
+#infinite:not([hidden])+#speed{clip-path:none;border-radius:0 6px 6px 0;margin:0 0 0 0;margin-top:.48em}
+#mineral.ore-switch{top:max(4px,env(safe-area-inset-top))}
+#mineral.ore-switch span,#mineral.ore-switch #specimen{display:none}
+#infinite svg{width:88%;height:90%;overflow:visible}
+#infinite[aria-pressed=true]{background:#075c56;color:#88e9c9}
+#infinite[aria-pressed=false] .spark{display:none}
+#infinite .spark{filter:drop-shadow(0 0 1px #ffbe37);animation:shine 1.85s linear infinite}
+@keyframes shine{to{stroke-dashoffset:-100}}
+@media(min-aspect-ratio:3/4){#mineral{right:calc((100% - var(--w)) / 2 + var(--w) * .06)}}
+#mineral sub,#ore-labels sub{font-size:.7em;line-height:0}
+#ore-labels{position:absolute;width:var(--w);aspect-ratio:216/320;z-index:1;pointer-events:none}
+#ore-labels div{position:absolute;transform:translate(-50%,-50%);text-align:center;white-space:nowrap;font-size:calc(var(--w)*.049);line-height:1.18;font-weight:600;color:#302b38}
+#ore-labels small{font-size:.82em;font-weight:500;color:#655861}
+#ore-labels span{display:block;color:#354971;font-size:.89em;font-weight:500;margin-top:.15em}
+@media(min-aspect-ratio:3/4){#mineral{left:calc((100% - var(--w)) / 2 + var(--w) * .06);top:calc(50% - var(--w) * .68);font-size:calc(var(--w) * .06)}}
+.winter.preview #load{color:#fff6df;background:#17223b}
+.winter.preview #info{color:#f2cc87}
 </style>
 </head>
 <body>
 <main id="room">
 <div id="studio">
+<div id="ore-labels" hidden></div>
+<div id="mineral" hidden><b id="specimen"></b><span id="formula"></span><button class="wheel-key" id="infinite" type="button" aria-label="全局无限模式，一键凿石、撬石、打磨和抛光" hidden><svg aria-hidden="true" viewBox="-14 -9 28 18" fill="none" stroke-width="2.6" stroke-linecap="round"><path id="loop" pathLength="100" d="M0 0 C4 -7 11 -7 11 0 S4 7 0 0 S-11 -7 -11 0 S-4 7 0 0" stroke="currentColor"/><use href="#loop" class="spark" stroke="#ffbf31" stroke-dasharray="19 81" style="animation-delay:-1.5355s"/><use href="#loop" class="spark" stroke="#fffdd9" stroke-dasharray="2 98" stroke-width="4" /></svg></button><button class="wheel-key" id="speed" type="button" hidden></button><div id="worth" hidden><b id="amount"></b><small id="price-kind"></small></div></div>
 <canvas width="216" height="320" id="canvas" tabindex="0" aria-label="像素宝石工坊，轻点凿石，指针进入绿色区域时轻点切削或打磨"></canvas>
 <nav aria-label="试玩控制">
 <button type="button" id="page" disabled>进入完整工坊</button>
@@ -55,14 +93,71 @@ progress{height:10px;width:min(225px,65vw);accent-color:#197a72}
 <script>
 const el=id=>document.getElementById(id);
 const canvas=el("canvas"),room=el("room"),panel=el("studio"),page=el("page"),mute=el("mute");
+const standaloneWinter=/*__WINTER__*/false;
+const previewWinter=location.hash==="#alexandrite-view";
+const winter=standaloneWinter||previewWinter||location.hash==="#alexandrite";
+function chemParts(text){
+ const parts=text.split(/(\d+)/);
+ return parts.map((part,i)=>{
+   if(i%2===0 || parts[i-1].endsWith('·'))return part;
+   const sub=document.createElement("sub");
+   sub.textContent=part;
+   return sub;
+ });
+}
+if(winter){
+ if(!previewWinter)window.gemOreLabels=tags=>{
+   const layer=el("ore-labels");
+   layer.replaceChildren(...tags.map(([x,y,title,mineral,formula])=>{
+     const tag=document.createElement("div"),name=document.createElement("small"),chem=document.createElement("span");
+     if(title.length+mineral.length>8)tag.style.fontSize='calc(var(--w)*.043)';
+     tag.style.left=(100*x/216)+"%";
+     tag.style.top=(100*y/320)+"%";
+     name.textContent=" · "+mineral;
+     chem.append(...chemParts(formula));
+     tag.append(title,name,chem);
+     return tag;
+   }));
+   layer.hidden=!tags.length;
+ };
+ if(!previewWinter)window.gemLabel=(title,formula,amount,caption,speed,unlimited,modeVisible,unlock)=>{
+   el("infinite").hidden=!modeVisible;
+   el("infinite").setAttribute("aria-pressed",String(unlimited));
+   el("speed").setAttribute("aria-pressed",String(!unlimited));
+   el('speed').hidden=!speed;
+   el('speed').textContent=speed+'×';
+   el('speed').setAttribute('aria-label',unlimited?'切回'+speed+'倍速':'当前'+speed+'倍速，点击切换倍速');
+   const label=el("mineral");
+   el("worth").hidden=!amount;
+   el("worth").classList.toggle("final",caption==="拍卖参考");
+   el("amount").textContent=amount;
+   el("price-kind").textContent=caption;
+   el("specimen").textContent=title;
+   el("formula").style.fontSize=formula.length>24?".62em":formula.length>17?".73em":"";
+   el("formula").replaceChildren(...chemParts(formula));
+   label.hidden=!title&&!modeVisible;
+   label.classList.toggle("ore-switch",!title&&modeVisible);
+   if(unlock)el("infinite").animate?.([
+    {scale:".08",backgroundColor:"#ffcf58"},{scale:"1.3",offset:.3,boxShadow:"0 0 12px #efaf32"},
+    {scale:".91",offset:.52},{scale:"1",offset:.72},{scale:"1"}
+   ],{duration:720,easing:"ease-out"});
+ };
+ document.body.classList.add("winter");
+ document.body.classList.toggle("preview",previewWinter);
+ document.title=previewWinter?"圣诞奇迹 · 亚历山大变石":"宝石工坊";
+ el("load").querySelector("strong").textContent=document.title;
+ el("info").textContent=previewWinter?"正在准备亚历山大变石…":"正在准备原矿…";
+ canvas.setAttribute("aria-label",previewWinter?"亚历山大变石，轻点切换圣诞灯与日光，拖动旋转":"宝石工坊，轻点四次凿开原矿，裂开后再轻点四次，第一下插入撬棍，第二、三下松动原石，第四下撬出原石。指针进入绿色区时轻点停针，每次停针磨一组，组内自动逐面打磨，轻点左上角化学式下方的倍速可循环切换一倍、两倍、三倍和五倍速。四组完成后轻点一次抛光。开启左上角无限模式后，轻点一次即可劈开原矿，撬石、打磨和抛光也各点一次。拖动旋转成品，欣赏计时继续，满四秒后松手即收藏。底部上滑重做。下方出现原矿缩影时，轻点可提前收好成品。选矿时点底部箭头或左右滑动换组，点原矿开始下一轮。点右上角收藏盒，左右滑动或点盒子下方左右两侧翻层，轻点宝石查看，再点放回。轻点右上角的叉号逐层返回，点盒子上方空白处也能关闭收藏盒。");
+}
 function fit(){
  const style=getComputedStyle(room);
- const h=room.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-parseFloat(getComputedStyle(panel).rowGap)-64;
+ const controls=winter&&!previewWinter?0:parseFloat(getComputedStyle(panel).rowGap)+64;
+ const h=room.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)-controls;
  const w=room.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
  panel.style.setProperty("--w",Math.max(1,Math.floor(Math.min(w,h*216/320,540)))+"px");
 }
 fit(); new ResizeObserver(fit).observe(room);
-const mode=()=>location.hash==="#detail"?"detail":"feed";
+const mode=()=>["#detail","#ruby"].includes(location.hash)?"detail":"feed";
 window.gemStart=mode();
 let ready=false;
 window.gemPage=name=>{
@@ -73,16 +168,24 @@ window.gemReady=()=>{
  ready=true;
  el("load").hidden=true;
  page.disabled=mute.disabled=false;
- if(mode()!==page.dataset.current)window.gemAction(mode());
- if(document.hidden)window.gemAction("pause");
+ if(winter)page.textContent=previewWinter?"从原矿开始":"只看成品";
+ else if(mode()!==page.dataset.current)window.gemAction(mode());
+ if(document.hidden)window.gemAction?.("pause");
 };
 const act=action=>window.gemAction?.(action);
+el("infinite").onclick=e=>{e.currentTarget.blur();act("infinite")};
+el('speed').onclick=e=>{e.currentTarget.blur();act("speed")};
 page.onclick=()=>{
+ if(winter){location.hash=previewWinter?"#alexandrite":"#alexandrite-view";return}
  if(mode()==="feed"){history.pushState({fromFeed:true},"","#detail");act("detail")}
  else if(history.state?.fromFeed)history.back();
  else{history.replaceState(null,"","#feed");act("feed")}
 };
-addEventListener("hashchange",()=>{if(ready && mode()!==page.dataset.current)act(mode())});
+addEventListener("hashchange",()=>{
+ if(winter||["#alexandrite","#alexandrite-view"].includes(location.hash)){location.reload();return}
+ if(!ready)return;
+ if(location.hash==="#ruby")act("ruby");else if(mode()!==page.dataset.current)act(mode());
+});
 document.addEventListener("visibilitychange",()=>act(document.hidden?"pause":"play"));
 mute.onclick=()=>{
  const off=mute.getAttribute("aria-pressed")!=="true";
@@ -113,10 +216,10 @@ function fail(e){
   return new Response(stream,{headers:{"Content-Type":"application/wasm","Content-Length":"__WASM__"}});
  };
  const engine=new Engine({executable:"index",canvas,canvasResizePolicy:0,focusCanvasOnStart:false,
- fileSizes:{"index.wasm":__WASM__,"index.pck":__PCK__},locale:"zh_CN",persistentPaths:[],args:[],gdextensionLibs:[]});
+ fileSizes:{"index.wasm":__WASM__,"index.pck":__PCK__},locale:"zh_CN",persistentPaths:[],args:winter?[previewWinter?"res://workshop/alexandrite.tscn":"res://workshop/christmas.tscn"]:[],gdextensionLibs:[]});
  await engine.startGame({onProgress:(n,total)=>{
   if(total>0)el("bar").value=Math.max(el("bar").value,Math.min(98,n*100/total));
-  if(el("bar").value>89)el("info").textContent="正在点亮工坊…";
+  if(el("bar").value>89)el("info").textContent=previewWinter?"正在准备圣诞灯…":"正在准备工坊…";
  }});
  window.fetch=fetchOriginal;
 })().catch(fail);

@@ -1,0 +1,26 @@
+	var img:=Image.create(2*RADIUS+1,2*RADIUS+19,false,Image.FORMAT_RGBA8)
+	for y in range(-RADIUS,RADIUS+19):
+		for x in range(-RADIUS,RADIUS+1):
+			var r:=Vector2(x,y).length()
+			var c:Color
+			if r>RADIUS:
+				var lip:=Vector2(x,y-6).length()
+				if lip<80.:
+					c=INK if lip>79. else tones[0 if x>19 or x< -55 else 1]
+					if lip<78. and x< -18 and x> -36: c=tones[2]
+				else: continue
+			elif r>79.: c=INK
+			elif r>77.: c=tones[4] if x+y<55 else tones[1]
+			elif r>73.: c=tones[2] if x<0 else tones[1]
+			elif r>72.: c=tones[0]
+			elif r>70.: c=tones[4]
+			else:
+				# Continuous window reflection over both stone and empty glass.
+				var sheen:=absf(x+.55*y+6.)
+				c=Color(tones[2],.095+.17*smoothstep(44.,70.,r))
+				if r>66.: c=Color(tones[0],.32)
+				elif absf(r-63.)<.6: c=Color(tones[4],.46)
+				elif sheen<5.5: c=Color(tones[4],.23)
+				elif absf(sheen-9.)<1.: c=Color(tones[4],.15)
+				elif r>54. and posmod(7*x+11*y+x*y,59)==1: c=Color(tones[4],.26)
+			img.set_pixel(RADIUS+x,RADIUS+y,c)

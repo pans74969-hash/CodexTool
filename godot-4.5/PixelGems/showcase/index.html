@@ -103,7 +103,7 @@ dialog button{width:100%}
 <path fill="#b90945" d="M2 13L8 14L16 26L24 14L30 13L16 19Z"/>
 <path fill="#fff4df" d="M6 6H8V4H10V6H12V8H10V10H8V8H6ZM20 16H22V18H20Z"/></svg>
 <h1>像素宝石工坊</h1>
-<p class="hint">从五种原石中挑一颗，轻点凿开围岩。<br>拖动旋转，等指针进入绿区再打磨。<br>六次落点，决定宝石最后的模样。</p>
+<p class="hint">轻点凿尖下的石面，看到细裂纹再补一锤。<br>两侧剥落后，自动换小凿清理围岩。<br>取出宝石后，等指针进入绿区再打磨。</p>
 <div class="row"><span id="info" role="status">正在准备原石</span><b id="pct">0%</b></div>
 <progress id="bar" max="100" value="0" aria-label="游戏加载进度"></progress>
 <button id="retry" hidden>重新加载</button>
@@ -126,8 +126,11 @@ const stones=[
 ["海蓝宝","绿柱石","Be₃Al₂Si₆O₁₈","伟晶岩","棱角略收的六棱柱","长方阶梯形"]
 ];
 window.onMineral=i=>{
- const [gem,m,f,h,shape]=stones[i];
- el("mineral").innerHTML=gem+" · "+m+"<span>"+f+"</span><small>"+h+"　 /　"+shape+"</small>";
+ if(i<0) el("mineral").innerHTML="藏石<small>凿开围岩，看看里面藏着什么</small>";
+ else {
+  const [gem,m,f,h,shape]=stones[i];
+  el("mineral").innerHTML=gem+" · "+m+"<span>"+f+"</span><small>"+h+"　 /　"+shape+"</small>";
+ }
  el("list").innerHTML=stones.map(([g,m,f,h,r,c],j)=>'<article class="'+(i===j?'active':'')+'"><b>'+f+'</b>'+g+' · '+m+'<small>'+h+' · '+r+' → '+c+'</small></article>').join('');
 };
 onMineral(0);

@@ -40,7 +40,8 @@ func accept_tap(time: float) -> bool:
 func tap(pos: Vector2) -> void:
 	if w.stage==Stage.DONE:
 		if pos.x<0. or pos.y>=260.:
-			w.reset(w.kind if pos.x<108. else CHOICES[(CHOICES.find(w.kind)+1)%5])
+			if pos.x<108.: w.replay()
+			else: w.next_stone()
 		return
 	if w.stage==Stage.AIM and pos.x>=0.: w.cursor=w.press_cursor
 	if w.stage in [Stage.MINE,Stage.AIM,Stage.ROUGH]:
@@ -111,14 +112,10 @@ func draw_ui() -> void:
 		Stage.MINE,Stage.STRIKE:
 			banner("宝石工坊")
 			var first:=w.taps==0
-			if w.stage==Stage.MINE:
+			if w.stage==Stage.MINE and not (w.enclosed and first):
 				star(101,63,3+roundi(2.*sin(w.clock*4.)),Color.WHITE)
 				star(113,72,2,PALE)
 			ui.label("石头里藏着什么？" if first else "宝石露出来了！",225,17,INK)
-			for i in 2:
-				var x:=98+20*i
-				diamond(x,244,6,NAVY)
-				diamond(x,244,4,PALE if w.taps>i*2 else Art.PAPER)
 			if w.stage==Stage.MINE: tap_button("轻点凿石" if first else "再凿一下")
 			else: ui.label("围岩正在剥落",288,14,TEAL)
 		Stage.LIFT,Stage.FREE:
