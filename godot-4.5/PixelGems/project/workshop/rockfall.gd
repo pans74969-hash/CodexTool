@@ -92,7 +92,10 @@ func scatter(p:Vector2,side:float) -> void:
 		var v:=Vector2(side*rng.randf_range(34.,96.),rng.randf_range(-129.,-63.))
 		flake(pos,v,rng.randf_range(2.2,4.8),193.)
 
+var chips_landed:=false
+
 func advance(dt: float) -> bool:
+	chips_landed=false
 	var landed:=false
 	for i in range(splinters.size()-1,-1,-1):
 		var chip:=splinters[i]
@@ -100,7 +103,10 @@ func advance(dt: float) -> bool:
 		chip.angle+=chip.spin*dt
 		chip.speed.y+=GRAVITY*dt
 		chip.life-=dt
-		if chip.life<=0. or chip.pos.x< -8. or chip.pos.x>224.: splinters.remove_at(i)
+		if chip.life<=0. or chip.pos.x< -8. or chip.pos.x>224.:
+			splinters.remove_at(i)
+			# One scatter sound per handful, not one per fragment.
+			if chip.life<=0. and splinters.is_empty(): chips_landed=true
 	for i in range(dust.size()-1,-1,-1):
 		var d:=dust[i]
 		d.pos+=d.speed*dt

@@ -1,4 +1,0 @@
-				// A thin slurry desaturates the entire contact polygon evenly.
-				vec3 base=mix(ramp[4].rgb,ramp[6].rgb,.36);
-				vec3 milk=mix(base,vec3(.95,.95,.91),.43);
-				col=mix(col,milk,polish>0. ? .49 : .66);

@@ -1,9 +1,0 @@
-	# Brushed metal witness marks stay on the rotating rim.
-	for i in 12:
-		var a:=spin+TAU*i/12.
-		for j in 5:
-			var p:=pos+Vector2.from_angle(a+float(j)/75.)*75.
-			box(roundi(p.x),roundi(p.y),1,2,Color(tones[4],opacity*.72))
-
-	canvas.draw_set_transform(Vector2.ZERO)
-

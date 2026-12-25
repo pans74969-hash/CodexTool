@@ -11,20 +11,26 @@ uniform vec2 center;
 uniform float radius = 46.2;
 uniform bool polished;
 
-float grain(vec3 v) {
-	vec3 p = fract(v * vec3(0.1031, 0.103, 0.0973));
-	p += dot(p,p.yxz + 33.33);
-	return fract((p.x + p.y)*p.z);
+// The two lanes sample coarse and fine flecks in stone space. Keep the
+// rounding of the cell boundaries and thresholds stable as the stone turns.
+float rock_flecks(vec3 pos) {
+	const vec2 cells = vec2(13., 20.);
+	vec2 x = fract(floor(pos.x * cells) * .1031);
+	vec2 y = fract(floor(pos.y * cells) * .103);
+	vec2 z = fract(floor(pos.z * cells) * .0973);
+	// Keep the GPU's dot-product rounding at both sampling frequencies.
+	vec3 coarse = vec3(x.x, y.x, z.x);
+	vec3 fine = vec3(x.y, y.y, z.y);
+	vec2 offset = vec2(dot(coarse, coarse.yxz + 33.33), dot(fine, fine.yxz + 33.33));
+	vec2 samples = fract(((x + offset) + (y + offset)) * (z + offset));
+	return dot(step(vec2(.92, .93), samples), vec2(.041, .025));
 }
 
 vec3 rock(vec3 pos, vec2 screen) {
-	vec3 cell = floor(pos*20.0);
-	float speckle = step(0.92, grain(floor(pos*13.0))) * 0.041;
-	speckle += step(0.93,grain(cell)) * 0.025;
 	float h = screen.y + 0.27*screen.x;
 	vec3 stone = h < -0.38 ? vec3(0.56,0.60,0.61) :
 				h < 0.40 ? vec3(0.466,0.51,0.53) : vec3(0.385,0.41,0.43);
-	return stone - speckle;
+	return stone - rock_flecks(pos);
 }
 
 const vec3 ICE = vec3(.816,.944,.982);

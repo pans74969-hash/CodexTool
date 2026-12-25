@@ -20,6 +20,8 @@ var turn := 0.
 var duration := 0.
 var returning := false
 var contact := false
+var contact_area:=0.
+var section_bounds:Array[Plane]=[]
 var drop := 0.
 var clearance: float
 var edges := Vector2.ZERO
@@ -69,6 +71,7 @@ func max_radius() -> float:
 func next_face() -> void:
 	initial=view
 	contact=false
+	contact_area=0.
 	elapsed=0.
 	while true:
 		index+=1
@@ -98,6 +101,15 @@ func next_face() -> void:
 	sequential+=1
 	height=origin
 	working=pose_for(axis)
+	# The rest of the stone stays fixed throughout this pass. Cache its
+	# half-spaces and only clip the moving face, never rebuild a mesh for audio.
+	section_bounds.clear()
+	for f in stone.raw:
+		section_bounds.append(Plane(Vector3(f.x,f.y,f.z),f.w))
+	var common:=stone.faces-4 if stone.kind==0 else stone.faces
+	for i in common:
+		if i!=face and stone.cuts[i].w<2.6:
+			section_bounds.append(Plane(stone.normal(i),stone.cuts[i].w))
 	if overhead:
 		turn=.32 if sequential==1 else .18
 		duration=.55 if face==GIRDLE else .36
@@ -124,6 +136,36 @@ func footprint() -> Vector2:
 		span.y=maxf(span.y,x)
 	return span*Piece.SCALE if span.x<=span.y else Vector2.ZERO
 
+static func polygon_area(points:PackedVector3Array) -> float:
+	var sum:=Vector3.ZERO
+	for i in range(2,points.size()):
+		sum+=(points[i-1]-points[0]).cross(points[i]-points[0])
+	return sum.length()*.5
+
+func measure_contact() -> float:
+	if not contact: return 0.
+	var basis:=view.transposed()*lap_basis
+	# The round girdle rolls over a narrow strip rather than a flat facet.
+	var rolling:=face==GIRDLE
+	var center:=basis.y*(height-.003 if rolling else height)
+	var a:=basis.x*(.07 if rolling else 3.)
+	var b:=basis.z*3.
+	var section:=PackedVector3Array([center-a-b,center+a-b,center+a+b,center-a+b])
+	for bound in section_bounds:
+		section=Geometry3D.clip_polygon(section,bound)
+		if section.size()<3: return 0.
+	if stone.kind!=0: return polygon_area(section)
+	# The heart's two lobes meet at x=0. Don't bridge the notch.
+	var total:=0.
+	for side in 2:
+		var half:=Geometry3D.clip_polygon(section,Plane(Vector3.LEFT if side==0 else Vector3.RIGHT,0.))
+		for j in 2:
+			var i:=stone.faces-4+side*2+j
+			if i!=face and stone.cuts[i].w<2.6 and half.size()>=3:
+				half=Geometry3D.clip_polygon(half,Plane(stone.normal(i),stone.cuts[i].w))
+		total+=polygon_area(half)
+	return total
+
 func apply_depth(u: float) -> void:
 	# The fixed lap cuts away exactly the material advanced past first contact.
 	var feed:=(origin-goal)*smoothstep(0.,1.,u)
@@ -137,6 +179,7 @@ func apply_depth(u: float) -> void:
 		height=minf(height,support)
 	else:
 		stone.set_face(face,height)
+	contact_area=measure_contact()
 	if not overhead: edges=footprint()
 	drop=clearance-height*Piece.SCALE
 

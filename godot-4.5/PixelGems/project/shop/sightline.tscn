@@ -1,0 +1,18 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://shop/sightline.gd" id="1"]
+[ext_resource type="Shader" path="res://gallery/gem.gdshader" id="2"]
+
+[sub_resource type="ShaderMaterial" id="Diamond"]
+shader = ExtResource("2")
+
+[node name="Grind" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Stone" type="ColorRect" parent="."]
+material = SubResource("Diamond")
+offset_right = 172.0
+offset_bottom = 152.0
+mouse_filter = 2
+
+[node name="Front" type="Node2D" parent="."]

@@ -4,6 +4,9 @@ const Stage=Game.Stage
 var g:Game
 var failures:=0
 var previous_style:=-1
+var events:Array[int]=[]
+var notes:Array[int]=[]
+var polish_pulses:=0
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -52,23 +55,26 @@ func check_pry() -> void:
 			if g.ruby.pry.seated==1. and g.ruby.pry.angle>.05 and not g.ruby.pry.released(): loaded=true
 		verify(loaded and g.ruby.pry.released() and g.stage==Stage.AIM and g.step==0,"single press did not lift")
 
-func play(kind:int,partial:bool) -> void:
+func play(kind:int,manual:int) -> void:
 	g.reset(kind,true,true,true)
 	g.stage=Stage.AIM
 	g.previous=g.raw_pose(0.)
 	g.refresh()
 	if g.unlimited: tap(Game.Station.INFINITE_HIT.get_center())
+	if g.grind_speed==2: tap(Game.Station.SPEED_HIT.get_center())
 	if g.grind_speed==3: tap(Game.Station.SPEED_HIT.get_center())
 	verify(g.grind_speed==5,"missing fifth speed")
-	if partial:
+	for section in manual:
 		g.cursor=.05
 		tap(Game.Station.REST)
 		for i in 180:
 			g.tick(.05)
 			if g.stage!=Stage.CUT: break
-		verify(g.stage==Stage.AIM and g.step==1 and g.hits[0]==-1,"5x grinding failed")
+		verify(g.stage==Stage.AIM and g.step==section+1 and g.hits[section]==-1,"5x grinding failed")
 	var prior:=g.piece.cuts.duplicate()
 	var completed:=g.step
+	events.clear()
+	notes.clear()
 	tap(Game.Station.INFINITE_HIT.get_center())
 	verify(g.unlimited and g.stage==Stage.AIM and g.step==completed,"mode scored a tap")
 	tap(Game.Station.REST)
@@ -78,7 +84,10 @@ func play(kind:int,partial:bool) -> void:
 	verify(pass_state.style!=previous_style,"repeated phrase")
 	previous_style=pass_state.style
 	verify(pass_state.bands.size()==pass_state.marks.size(),"marks and bands differ")
-	if not partial:
+	if manual<3: verify(pass_state.marks==Game.Wave.ATTACKS,"not following recorded attacks")
+	for mark in pass_state.marks: verify(mark in Game.Wave.ATTACKS,"group off the recording")
+	verify(g.sound.phrase.stream!=null and not g.sound.phrase.stream.loop,"missing single performance")
+	if manual==0:
 		verify(pass_state.bands.size()>=6,"missing facet rings")
 		verify(pass_state.bands[0].size()==1,"expected one opening facet")
 		verify(pass_state.bands[1].size()==4,"missing four corners")
@@ -100,7 +109,7 @@ func play(kind:int,partial:bool) -> void:
 		var prev_time:=0.
 		for i in pass_state.bands.size():
 			var gap:float=pass_state.marks[i]-prev_time
-			verify(is_equal_approx(gap,.88 if i==0 else (Game.Wave.RING_BEAT if pass_state.short_beat(i) else Game.Wave.BEAT)),"uneven grouping")
+			verify(gap-pass_state.turn_time(i)>.05,"no visible time to cut")
 			prev_time=pass_state.marks[i]
 	var seen:=[]
 	for band in pass_state.bands:
@@ -120,8 +129,11 @@ func play(kind:int,partial:bool) -> void:
 	for i in 300:
 		var old:=g.piece.cuts.duplicate()
 		g.tick(1./30.)
+		verify(g.mat.get_shader_parameter("planes")==g.piece.cuts,"stale shader planes")
 		verify(g.sound.cue==g.sound.Cue.REST,"unexpected machine loop")
 		var current:=pass_state.completed
+		verify(notes.size()==current,"expected one cue per finished group")
+		if current>0: verify(notes[-1]==current-1,"wrong recorded attack")
 		if current==pass_state.bands.size():
 			verify(g.orientation.is_equal_approx(pass_state.poses[-1]),"snapped after last cut")
 		elif pass_state.elapsed>=(0. if current==0 else pass_state.marks[current-1])+pass_state.turn_time(current):
@@ -139,7 +151,7 @@ func play(kind:int,partial:bool) -> void:
 		if changed>1: together=true
 		if pass_state.completed>count:
 			var offset:float=pass_state.elapsed-pass_state.marks[count]
-			verify(pass_state.completed==count+1 and offset>=0. and offset<.034,"missed piano attack")
+			verify(pass_state.completed==count+1 and offset>=0. and offset<.034,"missed marimba attack")
 			for id in pass_state.bands[count]:
 				if id>=0:
 					verify(is_equal_approx(g.piece.cuts[id].w,g.piece.finish[id].w),"late face")
@@ -151,24 +163,37 @@ func play(kind:int,partial:bool) -> void:
 		old_value=value
 		if g.stage!=Stage.CUT:
 			verify(absf((i+1)/30.-pass_state.duration)<.034,"wrong grinding time")
-			verify(pass_state.phrase_started and g.sound.phrase.stream==pass_state.clip,"wrong phrase")
+			verify(notes==range(pass_state.bands.size()),"wrong attack order")
 			break
-	verify(together and g.stage==Stage.ROUGH and count==pass_state.bands.size(),"missing simultaneous finish")
+	# A late switch can leave only one facet per tier. Require concurrent
+	# motion whenever the cut plan actually contains a multi-facet group.
+	var grouped:=pass_state.bands.any(func(band): return band.size()>1)
+	verify(grouped or (manual==3 and seen.size()<Game.Wave.ATTACKS.size()),"unexpected single-facet plan")
+	verify(together==grouped,"incorrect simultaneous motion")
+	verify(g.stage==Stage.ROUGH and count==pass_state.bands.size(),"unfinished cut")
 	verify(g.step==4 and g.hits.size()==4 and not g.piece.hull.is_empty(),"invalid completed gem")
 	for k in g.piece.faces:
 		var expected:=prior[k].w if g.piece.groups[k]<completed else g.piece.finish[k].w
 		verify(is_equal_approx(g.piece.cuts[k].w,expected),"wrong final cut")
 	if kind==3: verify(g.piece.rim==1.,"unfinished rim")
+	polish_pulses=0
 	tap(Game.Station.REST)
 	for i in 12: g.tick(1./30.)
+	verify(polish_pulses==1,"expected a single short pulse on instant polish")
 	verify(g.stage==Stage.DONE and g.buff.gloss.count(1.)==g.piece.faces,"instant polish failed")
-	print(kind," bands ",count," partial ",partial," style ",pass_state.style)
+	var fx=Game.MachineSound.Feedback
+	verify(events==[fx.TOGGLE,fx.LOCK,fx.REVEAL,fx.GLINT],"instant action sounds")
+	print(kind," bands ",count," manual ",manual," style ",pass_state.style)
 
 func run() -> void:
 	g=load("res://workshop/christmas.tscn").instantiate()
 	g.test_mode=true
 	root.add_child(g)
 	g.set_process(false)
+	g.sound.feedback_triggered.connect(func(kind:int): events.append(kind))
+	g.sound.beat_reached.connect(func(index:int): notes.append(index))
+	g.haptics.pulse.connect(func(_strength:float):
+		if g.stage==Stage.POLISH: polish_pulses+=1)
 	verify(not g.infinite_visible(),"unlocked on new save")
 	g.toggle_infinite()
 	verify(not g.unlimited,"locked shortcut enabled")
@@ -181,12 +206,13 @@ func run() -> void:
 	check_pry()
 	for k in Game.Piece.NAMES.size():
 		var variants:=[]
-		for i in Game.Wave.PHRASES.size():
-			play(k,false)
+		for i in Game.Wave.VIEWS:
+			play(k,0)
 			verify(not variants.has(previous_style),"missing variation")
 			variants.append(previous_style)
 		if failures: break
 	for k in Game.Piece.NAMES.size():
-		play(k,true)
+		for manual in range(1,4): play(k,manual)
+		if failures: break
 	print("Infinite: ",failures," failures")
 	quit(1 if failures else 0)

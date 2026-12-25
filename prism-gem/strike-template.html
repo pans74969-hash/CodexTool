@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>宝石切削 · 海蓝星</title>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#060915;color:#c5dffb;font:15px "Microsoft YaHei",sans-serif;display:grid;place-items:center;min-height:100dvh}
+main{width:min(96vw,76dvh,740px);text-align:center;position:relative;padding-bottom:8px}
+canvas{width:100%;display:block;image-rendering:pixelated;cursor:pointer;touch-action:manipulation;mask-image:radial-gradient(ellipse,#000 61%,transparent 72%)}
+button{font:inherit;cursor:pointer;border:none;color:inherit;background:none;touch-action:manipulation}
+footer{display:flex;gap:22px;align-items:center;justify-content:center}
+#hit{background:#77efff;box-shadow:0 -4px #d1ffff,0 4px #1e91c4,4px 0 #41bbde,-4px 0 #41bbde,0 8px #0f315a;color:#081b30;min-width:158px;font-weight:800;letter-spacing:.15em;height:42px;padding-left:.15em;font-size:16px}
+#hit:active{transform:translateY(3px)}
+#hit:disabled{opacity:.6}
+svg{width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+#reset,#audio{width:42px;height:42px;color:#7798b5}
+#reset:hover,#audio:hover{color:white}
+#pips{display:flex;justify-content:center;gap:11px;margin:-3% 0 30px;position:relative;pointer-events:none}
+i{width:9px;height:9px;background:#23324c;transform:rotate(45deg);border:1px solid #496184}
+i.on{background:#83f9ff;border:1px solid white;box-shadow:0 0 14px #0088ff}
+i:nth-child(5),i:last-child{margin-left:10px}
+i:nth-child(n+5).on{background:#ffc064;box-shadow:0 0 12px #ff8c00}
+#auto,#skip{margin:20px 5px 0;color:#98b0c9;font-size:13px;letter-spacing:.13em;height:34px}
+#auto:hover,#skip:hover{color:white}
+button:focus-visible{outline:2px solid #fff;outline-offset:8px}
+@media(max-height:690px){main{width:min(94vw,68dvh)}#auto,#skip{margin-top:14px}}
+@media(max-height:530px){main{width:min(58dvh,94vw)}#pips{margin-bottom:16px}footer{gap:8px}#hit{min-width:125px}}
+</style>
+<main>
+<canvas width="192" height="192" aria-label="点击原石进行敲击"></canvas>
+<div id="pips" role="status" aria-label="已敲击 0 次"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<footer>
+<button id="reset" aria-label="重置" title="重置"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10A8.7 8.7 0 1 1 5 17"/></svg></button>
+<button id="hit" disabled>加载中</button>
+<button id="audio" aria-label="静音" title="静音"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path id="waves" d="M16 9q3 3 0 6M19 6q6 6 0 12"/></svg></button>
+</footer>
+<button id="auto" disabled>▷ 自动演示</button><button id="skip" disabled>从切削开始</button>
+</main>
+<script>
+const $=s=>document.querySelector(s), c=$('canvas'),ctx=c.getContext('2d'),hit=$('#hit'),audio=$('#audio')
+const imgs=[new Image(),new Image()],auto=$('#auto')
+let autoplay=false
+const names=['敲开原石','继续敲击','继续敲击','剥离岩壳','切平台面','切左下角','切右下角','切左肩','切右肩','精切抛光','再来一次']
+let stage=0,busy=false,queued=false,anim=0,muted=false,ac,ready=false,voice
+function show(i){
+  ctx.drawImage(imgs[i>>8],i%16*192,Math.floor((i%256)/16)*192,192,192,0,0,192,192)
+}
+function label(){
+  document.querySelectorAll('i').forEach((v,k)=>v.classList.toggle('on',k<stage))
+  $('#pips').setAttribute('aria-label','进度 '+stage+' / 10')
+  hit.textContent=names[stage]
+  auto.textContent=autoplay?'Ⅱ 转为手动':'▷ 自动演示'
+  c.setAttribute('aria-label',hit.textContent)
+}
+function reset(){
+  if(!ready)return
+  cancelAnimationFrame(anim)
+  stage=0;autoplay=busy=queued=false;show(0);label()
+  if(voice)voice.disconnect()
+}
+function strikeSound(){
+  if(muted||!ac)return
+  const t=ac.currentTime
+  voice=ac.createGain();voice.gain.value=.52;voice.connect(ac.destination)
+  function note(hz,level,len,delay){
+    const osc=ac.createOscillator(),amp=ac.createGain()
+    osc.frequency.value=hz
+    amp.gain.setValueAtTime(level,t+delay)
+    amp.gain.exponentialRampToValueAtTime(.0001,t+delay+len)
+    osc.connect(amp);amp.connect(voice);osc.start(t+delay);osc.stop(t+delay+len)
+  }
+  if(stage>4){
+    // Filtered friction plus a short, rising metallic resonance on break-through.
+    const len=stage===10?1.42:.41
+    const noise=ac.createBuffer(1,Math.floor(ac.sampleRate*len),ac.sampleRate)
+    const data=noise.getChannelData(0)
+    for(let i=0;i<data.length;i++){
+      const u=i/data.length
+      data[i]=(Math.random()*2-1)*.24*Math.sin(Math.PI*u)**.55*(.72+.28*Math.sin(i*.021))
+    }
+    const src=ac.createBufferSource(),bp=ac.createBiquadFilter()
+    bp.type='bandpass';bp.frequency.setValueAtTime(1900,t)
+    bp.frequency.exponentialRampToValueAtTime(5900,t+len)
+    src.buffer=noise;src.connect(bp);bp.connect(voice);src.start()
+    note(1800+stage*31,.05,len,.03)
+    note(900+stage*79,.115,.36,len-.02)
+    if(stage===10)[659,988,1318,1661,1976].forEach((hz,i)=>note(hz,.14,.86,1.38+i*.092))
+    return
+  }
+  let b=ac.createBuffer(1,Math.floor(ac.sampleRate*.4),ac.sampleRate),data=b.getChannelData(0)
+  for(let i=0;i<data.length;i++){
+    let u=i/ac.sampleRate
+    data[i]=(Math.random()*2-1)*(.8*Math.exp(-46*u)+.17*Math.exp(-u*7)*Math.sin(u*127)**8)
+  }
+  let src=ac.createBufferSource()
+  src.buffer=b;src.connect(voice);src.start()
+  note(132,.55,.16,0);note(2510,.11,.17,0);note(880+stage*110,.10,.39,.03)
+  if(stage===4)[659,988].forEach((hz,i)=>note(hz,.145,.94,.13+i*.093))
+}
+function play(){
+  if(!ready)return
+  if(busy){if(stage<10&&!autoplay)queued=true;return}
+  if(stage===10){reset();return}
+  if(!muted&&window.AudioContext){ac??=new AudioContext();ac.resume().catch(()=>{})}
+  busy=true
+  const start=performance.now(),base=stage*32+1,steps=stage===9?56:32
+  const period=stage<4?34:40,contact=stage<4?5:stage===9?2:6
+  let struck=false
+  function tick(t){
+    const time=Math.max(0,t-start),f=Math.floor(time/period)
+    if(f>=contact&&!struck){struck=true;stage++;strikeSound()}
+    if(f<steps){show(base+f);anim=requestAnimationFrame(tick);return}
+    busy=false
+    if(stage===10){
+      if(autoplay){autoplay=false;label()}
+      if(hit.textContent!==names[10])label()
+      show(345+Math.floor((time-steps*period)/40)%120)
+      anim=requestAnimationFrame(tick);return
+    }
+    show(base+steps-1);label()
+    if(queued||autoplay){queued=false;play()}
+  }
+  anim=requestAnimationFrame(tick)
+}
+imgs[0].src='data:image/png;base64,ATLAS_SOURCE_A'
+imgs[1].src='data:image/png;base64,ATLAS_SOURCE_B'
+Promise.all(imgs.map(i=>i.decode())).then(()=>{
+  ready=true;$('#skip').disabled=auto.disabled=hit.disabled=false;reset()
+}).catch(()=>hit.textContent='加载失败')
+c.onclick=hit.onclick=play
+$('#reset').onclick=reset
+$('#skip').onclick=()=>{
+  reset();stage=4;show(128);label()
+}
+auto.onclick=()=>{
+  if(!busy&&stage===10)reset()
+  autoplay=!autoplay
+  queued=false
+  label()
+  if(autoplay&&!busy)play()
+}
+audio.onclick=()=>{
+  muted=!muted
+  if(muted&&voice)voice.disconnect()
+  audio.title=muted?'开启声音':'静音';audio.setAttribute('aria-label',audio.title)
+  $('#waves').setAttribute('d',muted?'M16 9l6 6m0-6l-6 6':'M16 9q3 3 0 6M19 6q6 6 0 12')
+}
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'&&e.target.tagName!=='BUTTON'){
+    e.preventDefault();if(!e.repeat)play()
+  }
+})
+</script>
+</html>

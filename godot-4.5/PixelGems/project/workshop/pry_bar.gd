@@ -71,14 +71,14 @@ func advance(t:float,old:float,sound) -> bool:
 	if single_press and step==0:
 		# Keep insertion and release in one continuous lever stroke.
 		seated=smoothstep(.015,.18,t)
-		if old<.16 and t>=.16: sound.strike(0,0,true)
+		if old<.05 and t>=.05: sound.insert_bar()
 		if t<.18: return false
 		t-=.18
 		old-=.18
 	if step==0 and not single_press:
 		# The first tap only wedges the blade between stone and crystal.
 		seated=smoothstep(.04,.235,t)
-		if old<.21 and t>=.21: sound.strike(0,0,true)
+		if old<.07 and t>=.07: sound.insert_bar()
 		if t<.32: return false
 	else:
 		# Two attempts give progressively more play, but both spring back.
@@ -102,8 +102,8 @@ func advance(t:float,old:float,sound) -> bool:
 			rise=lerpf(rise,arc,snap*snap)
 		shift=Vector3(.20,-.82,.16)*rise
 		tilt=Basis(Vector3.BACK,.007*rise)
-		var cue:=BREAK_FREE if last else .18
-		if old<cue and t>=cue: sound.crack(not last)
+		if old<.065 and t>=.065: sound.lever(step,last)
+		if last and old<BREAK_FREE and t>=BREAK_FREE: sound.release_gem()
 		if t<(EJECT if last else .39): return false
 	step=PRESSES+1 if last else step+1
 	return true

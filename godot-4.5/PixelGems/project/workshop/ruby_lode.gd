@@ -64,7 +64,7 @@ var touched:=false
 var chip_alert:=false
 
 
-func _init(game) -> void:
+func _init(game,body_scale:=1.,crystal_scale:=1.) -> void:
 	board=game
 	guided=board.station!=null
 	mineral=Piece.NAMES[board.kind]
@@ -79,7 +79,7 @@ func _init(game) -> void:
 	camera.position.z=300.
 	viewport.add_child(camera)
 	camera.current=true
-	shell=Shell.new(viewport,board.piece.raw,board.raw_pose(0.),board.kind if guided else -1)
+	shell=Shell.new(viewport,board.piece.raw,board.raw_pose(0.),board.kind if guided else -1,body_scale,crystal_scale)
 	layer.size=Vector2(216,178)
 	layer.texture=viewport.get_texture()
 	layer.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
@@ -332,13 +332,20 @@ func seat_crystal(t:float,left:Basis,other:Vector3) -> void:
 	if t<REVEAL_TIME: return
 	shell.halves[0].node.hide()
 	shell.opened=true
-	var rim:float=board.piece.reach(board.piece.hull,(turn*board.raw_pose(0.)).transposed()*Vector3.LEFT)*Shell.GEM_SIZE
+	var rim:float=board.piece.reach(board.piece.hull,(turn*board.raw_pose(0.)).transposed()*Vector3.LEFT)*shell.gem_size
 	var point:=Vector2(-rim-4.,-46.)
 	while point.y<42. and shell.pick(point,turn).get("id",-1)!=1: point.y+=1.
 	tip=(center+Vector2(offset.x,offset.y)+point*zoom+Vector2.DOWN).round()
 	pry=PryBar.new(tip)
 	board.station.idle=0.
 	touched=false
+
+func start_exposed() -> void:
+	aligned=shell.expose()
+	revealed=true
+	frame_rock(1.)
+	seat_crystal(REVEAL_TIME,Basis.IDENTITY,Vector3.ZERO)
+	redraw()
 
 func crystal_offset() -> Vector3:
 	return offset+pry.shift if pry else offset

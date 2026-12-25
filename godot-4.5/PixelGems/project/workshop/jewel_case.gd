@@ -26,14 +26,14 @@ func _ready() -> void:
 	cover.z_index=1
 	cover.draw.connect(draw_cover)
 
-func pose(offset:float,opening:float,shrink:float) -> void:
+func pose(offset:float,opening:float,shrink:float,target:Vector2=ICON) -> void:
 	lift=opening
 	stowed=shrink>=1.
 	scale=Vector2.ONE*lerpf(1.,.135,shrink)
-	position=(PIVOT.lerp(ICON,shrink)-PIVOT*scale+Vector2(0,offset-25.*sin(shrink*PI))).round()
+	position=(PIVOT.lerp(target,shrink)-PIVOT*scale+Vector2(0,offset-25.*sin(shrink*PI))).round()
 	if stowed:
 		scale=Vector2.ONE
-		position=ICON
+		position=target
 	queue_redraw()
 	cover.queue_redraw()
 

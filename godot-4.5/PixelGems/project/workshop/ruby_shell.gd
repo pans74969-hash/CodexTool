@@ -33,6 +33,7 @@ class Half:
 	func place(rot:Basis,offset:=Vector3.ZERO,zoom:=1.) -> void:
 		node.transform=Transform3D(INVERT*rot.scaled(Vector3.ONE*zoom),INVERT*offset)
 
+var gem_size:=GEM_SIZE
 var halves:Array[Half]=[]
 var stone:=Half.new()
 var crystal:MeshInstance3D
@@ -45,26 +46,26 @@ var strike_origin:=Vector3.ZERO
 var marks:=PackedVector4Array()
 var opened:=false
 
-func outside(d:Vector3) -> Vector3:
+static func outside(d:Vector3,variant:int) -> Vector3:
 	var q:=d/Vector3(78.,64.,62.)
 	# Vary the silhouette while retaining a solid core around the raw gem.
-	if shape==0: q.y*=1.13
-	if shape==2: q.x*=1.14
-	if shape==3: q.x+=.19*q.y
-	if shape==4: q.y+=.21*q.x
+	if variant==0: q.y*=1.13
+	if variant==2: q.x*=1.14
+	if variant==3: q.x+=.19*q.y
+	if variant==4: q.y+=.21*q.x
 	q.x+=.06*q.y
 	q.y-=.06*q.z
 	var power:=2.68
-	if shape>=6:
-		var profile:Vector4=Catalog.PROFILES[shape-6]
-		q=d/Vector3(profile.x,profile.y,60.+4.*sin(shape*1.34))
+	if variant>=6:
+		var profile:Vector4=Catalog.PROFILES[variant-6]
+		q=d/Vector3(profile.x,profile.y,60.+4.*sin(variant*1.34))
 		q.y+=q.x*profile.w
 		power=profile.z
 	var r:=pow(pow(absf(q.x),power)+pow(absf(q.y),power)+pow(absf(q.z),power),-1./power)
 	var breaks:=.061*sin(d.x*11.+d.z*4.)+.045*sin(d.y*9.-d.x*4.+d.z)+.023*cos(d.z*21.+d.y*14.)
-	if shape>=6:
-		breaks=.056*sin(d.x*8.4+d.y*5.2+shape)+.053*cos(d.z*8.-shape*1.7)+.032*sin(d.y*15.-d.x*6.3)
-		if shape in [6,8,16,26]: breaks+=.038*sin(d.y*23.+d.z*2.)
+	if variant>=6:
+		breaks=.056*sin(d.x*8.4+d.y*5.2+variant)+.053*cos(d.z*8.-variant*1.7)+.032*sin(d.y*15.-d.x*6.3)
+		if variant in [6,8,16,26]: breaks+=.038*sin(d.y*23.+d.z*2.)
 	var v:=d*r*(.97+breaks)
 	v.x+=v.z*.062-.11*v.y
 	v.y-=maxf(0.,v.x-32.)*.16
@@ -79,7 +80,7 @@ func socket(d:Vector3) -> Vector3:
 
 func gem(planes:PackedVector4Array,orient:Basis) -> void:
 	axes.clear()
-	for f in planes: axes.append(Plane(orient*Vector3(f.x,f.y,f.z),f.w*GEM_SIZE))
+	for f in planes: axes.append(Plane(orient*Vector3(f.x,f.y,f.z),f.w*gem_size))
 	var hull:=Geometry3D.compute_convex_mesh_points(axes)
 	var verts:=PackedVector3Array()
 	for f in axes:
@@ -101,13 +102,14 @@ func gem(planes:PackedVector4Array,orient:Basis) -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,data)
 	crystal.mesh=mesh
 
-func sort_face(face:Array[Vector3],center:Vector3,axis:Vector3) -> void:
+static func sort_face(face:Array[Vector3],center:Vector3,axis:Vector3) -> void:
 	var u:=axis.cross(Vector3.RIGHT if absf(axis.x)<.9 else Vector3.UP).normalized()
 	var v:=axis.cross(u)
 	face.sort_custom(func(a:Vector3,b:Vector3):
 		return atan2((a-center).dot(u),(a-center).dot(v))<atan2((b-center).dot(u),(b-center).dot(v)))
 
-func _init(view:SubViewport,planes:PackedVector4Array,orient:Basis,variant:=-1) -> void:
+func _init(view:SubViewport,planes:PackedVector4Array,orient:Basis,variant:=-1,body_scale:=1.,crystal_scale:=1.) -> void:
+	gem_size=GEM_SIZE*crystal_scale
 	root=view
 	shape=variant
 	if not planes.is_empty():
@@ -119,6 +121,22 @@ func _init(view:SubViewport,planes:PackedVector4Array,orient:Basis,variant:=-1) 
 		mask.albedo_color=Color.GREEN
 		crystal.material_override=mask
 		root.add_child(crystal)
+	stone.tris=exterior(shape)
+	if body_scale!=1.:
+		# Never rescale the shared catalogue mesh in place.
+		stone.tris=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*body_scale),Vector3.ZERO)*stone.tris
+	# The unbroken exterior has zero distance and wall fields. Never share
+	# mutable materials, crack data, halves, nodes or cameras between stones.
+	stone.uv.resize(stone.tris.size())
+	stone.wall.resize(stone.tris.size())
+	stone.build(root,shape)
+
+# One immutable, local-space triangle array per visited catalogue variant.
+static var shells:Dictionary={}
+
+static func exterior(variant:int) -> PackedVector3Array:
+	if shells.has(variant): return shells[variant]
+	var points:=PackedVector3Array()
 	# One continuous triangulated outer skin. These sites shape the
 	# weathered surface only, they never act as detachable chunks.
 	const COUNT:=26
@@ -127,7 +145,7 @@ func _init(view:SubViewport,planes:PackedVector4Array,orient:Basis,variant:=-1) 
 	for i in COUNT:
 		var y:float=1.-2.*(i+.5)/COUNT
 		var theta:=2.399963*i+.34+.14*sin(i*4.1)
-		if shape>=0 and shape!=5: theta+=.69*(shape+1)
+		if variant>=0 and variant!=5: theta+=.69*(variant+1)
 		var r:=sqrt(1.-y*y)
 		seeds.append(Vector3(r*cos(theta),y,r*sin(theta)))
 		corners.append([] as Array[Vector3])
@@ -162,15 +180,30 @@ func _init(view:SubViewport,planes:PackedVector4Array,orient:Basis,variant:=-1) 
 				var mid:=(a+b).normalized()
 				var axis:=a.cross(b).normalized()
 				border.append((mid+axis*.043*sin(axis.dot(Vector3(14,37,28)))).normalized())
-		var top:=outside(seeds[i])
+		var top:=outside(seeds[i],variant)
+		var last:=outside(border[-1],variant)
 		for j in border.size():
-			stone.triangle(top,outside(border[j-1]),outside(border[j]),0.)
-	stone.build(root,shape)
+			var next:=outside(border[j],variant)
+			points.append(top)
+			points.append(last)
+			points.append(next)
+			last=next
+	shells[variant]=points
+	return points
 
 func fault(p:Vector3) -> float:
 	var u:=(p-strike_origin).dot(grain)
 	var v:=(p-strike_origin).dot(normal.cross(grain))
 	return p.dot(normal)+2.9*sin(u*.131+v*.09)+1.55*sin(u*.367-v*.184)+.85*sin(v*.44+u*.55)
+
+# A naturally broken specimen uses the very same socket and fracture on
+# the table and under the pry bar. Keep the positive Y half, face upward.
+func expose() -> Basis:
+	var side:=Basis(Vector3.BACK,-PI*.5)
+	score(Vector3.LEFT*54.,side)
+	halves[0].node.hide()
+	opened=true
+	return Basis(Vector3.BACK,.09)*side
 
 func score(p:Vector3,turn:Basis) -> void:
 	strike_origin=p

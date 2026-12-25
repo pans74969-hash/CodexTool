@@ -1,5 +1,8 @@
 extends Node2D
 
+signal feedback_requested(kind:int)
+const Feedback=preload("res://workshop/machine_sound.gd").Feedback
+
 const Piece=preload("res://workshop/workpiece.gd")
 const Specimen=preload("res://workshop/ore_specimen.gd")
 const Bench=preload("res://workshop/bench.gd")
@@ -30,6 +33,8 @@ const FOLD:=1.68
 const TUCK:=2.10
 const READY:=2.99
 const CASE_TIME:=.74
+const LID_START:=.36
+const STORE_LID_START:=.31
 const FOCUS_TIME:=.42
 const POSE:=Basis(Vector3.RIGHT,.22)
 enum Mode { PREVIEW, STORE, ORES, OPEN, BOX, CLOSE, INSPECT, RETURN }
@@ -37,6 +42,11 @@ var mode:=Mode.STORE
 var archive:=Archive.new()
 var jewel_case:=Case.new()
 var gems:Array[ColorRect]=[]
+var slot_entries:Array=[]
+var gem_shader:Shader
+var pending_preview:Array=[]
+var upcoming:Array[int]=[]
+var warm_at:=0.
 var first:=0
 var selected:=-1
 var spin:=0.
@@ -48,6 +58,7 @@ var pressed_mode:Mode
 var ui:=Bench.new()
 var choices:Array[int]=[]
 var rocks:Array[Specimen]=[]
+var extra:=0
 var pool:Array:
 	get: return ore_pages[batch_index]
 var web_labels:=false
@@ -58,26 +69,39 @@ var start_view:Basis
 var picked:=-1
 var elapsed:=0.
 var pressed:=-1
+var displayed_press:=-1
 
 func setup(w) -> void:
 	web_labels=w.christmas_entry and OS.has_feature("web") and JavaScriptBridge.eval("typeof window.gemOreLabels==='function'")
 	if not w.test_mode: archive.restore()
 	restore_pool()
 	add_child(jewel_case)
+	gem_shader=w.mat.shader
+
+func ensure_slots() -> void:
+	if not gems.is_empty(): return
+	slot_entries.resize(CAPACITY)
 	for i in CAPACITY:
 		var mini:=ColorRect.new()
+		mini.hide()
 		mini.material=ShaderMaterial.new()
-		mini.material.shader=w.mat.shader
+		mini.material.shader=gem_shader
 		mini.size=Vector2(172,168)
 		mini.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		jewel_case.add_child(mini)
 		gems.append(mini)
 
 func load_page(start:int) -> void:
+	ensure_slots()
 	first=start
 	for i in CAPACITY:
 		gems[i].visible=first+i<archive.entries.size()
-		if gems[i].visible: archive.materialize(gems[i].material,first+i)
+		if not gems[i].visible: continue
+		# Archive entries are immutable. A new stone only changes its own slot.
+		var entry:Array=archive.entries[first+i]
+		if not is_same(slot_entries[i],entry):
+			archive.materialize(gems[i].material,first+i)
+			slot_entries[i]=entry
 
 func inspecting_kind() -> int:
 	if mode==Mode.INSPECT: return archive.entries[first+selected][0]
@@ -92,6 +116,8 @@ func close() -> void:
 
 func clear_rocks() -> void:
 	sync_labels(false)
+	pending_preview.clear()
+	upcoming.clear()
 	for rock in rocks:
 		rock.hide()
 		rock.queue_free()
@@ -149,8 +175,7 @@ func resume_floor() -> void:
 	show()
 	mode=Mode.ORES
 	elapsed=0.
-	var last:=archive.entries.size()-1
-	load_page(last-last%CAPACITY)
+	first=(archive.entries.size()-1)/CAPACITY*CAPACITY
 	lay_out(pool)
 	update_view(READY)
 
@@ -159,26 +184,61 @@ func prepare_preview(kind:int) -> void:
 	show()
 	mode=Mode.PREVIEW
 	jewel_case.hide()
-	lay_out(preview_pool(kind))
+	pending_preview=preview_pool(kind).duplicate()
 
 func lay_out(batch:Array) -> void:
+	# Reuse the current page's viewports. The number retained never exceeds
+	# the new page size, even when some of its stones were already collected.
+	sync_labels(false)
+	pressed=-1
+	picked=-1
+	choices.clear()
+	while rocks.size()>batch.size():
+		var old:Specimen=rocks.pop_back()
+		old.hide()
+		old.queue_free()
+	append_ores(batch,batch.size())
+	queue_neighbors()
+
+func append_ores(batch:Array,end:int) -> void:
 	var rows:=ceili(batch.size()*.5)
 	var spacing:float=[0.,0.,106.,76.][rows]
 	var width:float=[0.,90.,76.,50.][rows]
-	for i in batch.size():
+	for i in range(choices.size(),end):
 		var k:int=batch[i]
 		var single:=i==batch.size()-1 and i%2==0
 		var x:=108. if single else 55.+106.*(i%2)
 		var y:=float([0,117,74,54][rows])+floorf(i*.5)*spacing
 		var p:=Vector3(x,y,width)
 		var slot:=Vector4(p.x,p.y,p.z,YAW[k])
-		var specimen:=Specimen.new()
-		add_child(specimen)
+		if i==rocks.size():
+			var fresh:=Specimen.new()
+			add_child(fresh)
+			rocks.append(fresh)
+		var specimen:=rocks[i]
 		# Compress the same arrangement into a small, overlapping cluster.
 		var miniature:=Vector3(95.+(x-108.)*.22,276.+(y-154.)*.126,width*.32)
 		specimen.setup(k,slot,miniature)
-		rocks.append(specimen)
 		choices.append(k)
+	if rocks.size()==batch.size():
+		pending_preview.clear()
+
+# Only cache CPU geometry while the picker is idle. Neighboring pages own
+# no cameras, subviewports or input targets until the player switches pages.
+func queue_neighbors() -> void:
+	upcoming.clear()
+	for direction in [1,-1]:
+		var page:=adjacent_page(batch_index,direction)
+		if page==batch_index: continue
+		for kind in ore_pages[page]:
+			if not Specimen.Lode.Shell.shells.has(kind) and not upcoming.has(kind):
+				upcoming.append(kind)
+	warm_at=READY+.25
+
+func warm_neighbor() -> void:
+	if upcoming.is_empty() or finger or elapsed<warm_at: return
+	Specimen.Lode.Shell.exterior(upcoming.pop_front())
+	warm_at=elapsed+.075
 
 func preview_alpha(index:int) -> float:
 	var t:=elapsed-.075*index
@@ -187,6 +247,10 @@ func preview_alpha(index:int) -> float:
 func preview_at(t:float,held:bool) -> void:
 	# Leave the next ores visible until the player lets go.
 	elapsed=minf(t,PREVIEW_FADE) if held else t
+	# First fade begins at 1.85 s. Stagger preparations away from the reveal.
+	if not pending_preview.is_empty() and elapsed>=.20+.14*rocks.size():
+		var end:=pending_preview.size() if elapsed>=1.80 else rocks.size()+1
+		append_ores(pending_preview,end)
 	for i in rocks.size():
 		rocks[i].preview_at(preview_alpha(i))
 	queue_redraw()
@@ -205,6 +269,7 @@ func open(w) -> void:
 	load_page(last-last%CAPACITY)
 	moving=last-first
 	collect_ore(w.kind)
+	queue_neighbors()
 	update_view(0.)
 
 func hit(pos:Vector2) -> int:
@@ -254,11 +319,13 @@ func turn_page(direction:int) -> void:
 	elif ready_for_ore():
 		var next:=adjacent_page(batch_index,direction)
 		if next==batch_index: return
-		clear_rocks()
 		batch_index=next
 		lay_out(pool)
 		update_rocks()
 		sync_labels(true)
+	else:
+		return
+	feedback_requested.emit(Feedback.PAGE)
 	queue_redraw()
 
 func swipe(delta:Vector2) -> void:
@@ -274,13 +341,16 @@ func choose(pos:Vector2) -> void:
 	match mode:
 		Mode.ORES:
 			if not ready_for_ore(): return
-			if ICON_HIT.has_point(pos) and hit(pos)<0:
+			if ICON_HIT.has_point(pos+(Case.ICON-icon_center())) and hit(pos)<0:
+				load_page(first)
 				mode=Mode.OPEN
 				elapsed=0.
+				update_case()
 				return
 			var i:=hit(pos)
 			if i<0: return
 			picked=i
+			feedback_requested.emit(Feedback.PICK)
 			pressed=-1
 			elapsed=0.
 		Mode.BOX:
@@ -288,6 +358,7 @@ func choose(pos:Vector2) -> void:
 				var slot:=floori((pos.x-27.)/54.)+(3 if pos.y>=182. else 0)
 				if first+slot<archive.entries.size():
 					mode=Mode.INSPECT
+					feedback_requested.emit(Feedback.REVEAL)
 					selected=slot
 					view=POSE
 					pause=0.
@@ -302,14 +373,28 @@ func choose(pos:Vector2) -> void:
 				elapsed=0.
 
 func update_view(t:float) -> void:
-	var dt:=t-elapsed
+	var before:=elapsed
+	var dt:=t-before
 	var still:=ready_for_ore()
 	elapsed=t
 	if still:
-		# The ground and its shadows stay put while the hint moves on the front layer.
-		update_rocks()
+		# Only a changed press can affect a settled ore. The hint and
+		# controls animate independently on the foreground canvas.
+		if pressed!=displayed_press: update_rocks()
+		warm_neighbor()
 		return
 	spin+=dt
+	# Cross the contact frame once, even when a slow frame skips past it.
+	if mode==Mode.STORE:
+		if before<STORE_LID_START and t>=STORE_LID_START: feedback_requested.emit(Feedback.OPEN)
+		if before<LAND and t>=LAND: feedback_requested.emit(Feedback.SEAT)
+		if before<TUCK and t>=TUCK: feedback_requested.emit(Feedback.LATCH)
+	elif mode==Mode.OPEN and before<LID_START and t>=LID_START:
+		feedback_requested.emit(Feedback.OPEN)
+	elif mode==Mode.RETURN and before<FOCUS_TIME and t>=FOCUS_TIME:
+		feedback_requested.emit(Feedback.SEAT)
+	elif mode==Mode.CLOSE and before<CASE_TIME-LID_START and t>=CASE_TIME-LID_START:
+		feedback_requested.emit(Feedback.LATCH)
 	if mode==Mode.STORE and t>=TUCK+.37: mode=Mode.ORES
 	if mode==Mode.OPEN and t>=CASE_TIME: mode=Mode.BOX
 	if mode==Mode.CLOSE and t>=CASE_TIME:
@@ -325,6 +410,10 @@ func update_view(t:float) -> void:
 	update_rocks()
 	sync_labels(ready_for_ore() and not rocks.is_empty())
 	queue_redraw()
+
+func icon_center() -> Vector2:
+	# Browsing from the first hammer blow returns to the fixed workshop icon.
+	return Case.ICON if rocks.is_empty() else Case.ICON-Vector2(0,extra)
 
 # In the web build the caption layer stays at the browser's native resolution.
 func sync_labels(enabled:bool) -> void:
@@ -350,25 +439,26 @@ func update_case() -> void:
 	match mode:
 		Mode.STORE:
 			offset=205.*(1.-smoothstep(.02,.62,t))+36.*(1.-smoothstep(.86,1.3,t))
-			lift=smoothstep(.31,.77,t)*(1.-smoothstep(FOLD,TUCK,t))
+			lift=smoothstep(STORE_LID_START,.77,t)*(1.-smoothstep(FOLD,TUCK,t))
 			shrink=smoothstep(TUCK+.02,TUCK+.37,t)
 			jewel_case.glint_at=Case.SLOTS[moving]
 			jewel_case.sparkle=sin(PI*smoothstep(LAND+.04,LAND+.46,t))
-		Mode.ORES: shrink=1.
+		Mode.ORES: shrink=1.; lift=0.
 		Mode.OPEN,Mode.CLOSE:
 			var u:=t if mode==Mode.OPEN else CASE_TIME-t
 			shrink=1.-smoothstep(.04,.38,u)
-			lift=smoothstep(.36,CASE_TIME,u)
+			lift=smoothstep(LID_START,CASE_TIME,u)
 		Mode.INSPECT,Mode.RETURN:
 			focus=smoothstep(0.,FOCUS_TIME,t)
 			if mode==Mode.RETURN: focus=1.-focus
 			offset=282.*focus
-	jewel_case.pose(roundf(offset),lift,shrink)
+	jewel_case.pose(roundf(offset),lift,shrink,icon_center())
 	jewel_case.occupied=0
+	if gems.is_empty(): return
 	for i in CAPACITY:
 		var gem:=gems[i]
 		var flying:=mode==Mode.STORE and i==moving and t<LAND+.22
-		gem.visible=first+i<archive.entries.size() and (flying or lift>.005)
+		gem.visible=not jewel_case.stowed and first+i<archive.entries.size() and (flying or lift>.005) and (focus<1. or i==selected)
 		if not gem.visible: continue
 		var pos:Vector2=Case.SLOTS[i]
 		var size_px:float=archive.entries[first+i][1]
@@ -407,6 +497,7 @@ func rock_progress(i:int) -> float:
 	return 0.
 
 func update_rocks() -> void:
+	displayed_press=pressed
 	for i in rocks.size():
 		var turn:=smoothstep(0.,PICK_TIME,elapsed) if i==picked else 0.
 		var k:=rock_progress(i)

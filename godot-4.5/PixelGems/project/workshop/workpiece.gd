@@ -127,6 +127,14 @@ func _init(m: ShaderMaterial, gem: int, section_count:=STEPS) -> void:
 	upload_limits()
 	hull=vertices(cuts,true)
 
+static func rough_pose(id:int,t:=0.) -> Basis:
+	var angle:=.42+.22*sin(t*.72)
+	if id==1: return Basis(Vector3.BACK,.21)*Basis(Vector3.RIGHT,.11)*Basis(Vector3.UP,angle)
+	if id==2: return Basis(Vector3.BACK,-.12)*Basis(Vector3.RIGHT,.06)*Basis(Vector3.UP,angle)
+	if id==ALEXANDRITE: return Basis(Vector3.BACK,-.17)*Basis(Vector3.RIGHT,-.25)*Basis(Vector3.UP,angle)
+	if id==0: return Basis(Vector3.BACK,-.24)*Basis(Vector3.RIGHT,-.36)*Basis(Vector3.UP,angle)
+	return Basis(Vector3.BACK,-.21+.07*sin(t))*Basis(Vector3.RIGHT,.18+.08*sin(t*.84))*Basis(Vector3.UP,angle)
+
 func blank() -> PackedVector4Array:
 	if kind>=6:
 		var mineral:=World.new()
@@ -247,7 +255,12 @@ func finished_preview() -> void:
 	upload_limits(false)
 	hull=vertices(finish,false)
 
+var size_factor:=1.
+
 func display_size() -> float:
+	return standard_size()*size_factor
+
+func standard_size() -> float:
 	if kind>=6:
 		var axes:Vector2=mat.get_shader_parameter("axes")
 		return 52./maxf(axes.x,axes.y)

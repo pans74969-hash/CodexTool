@@ -2,6 +2,10 @@ extends SceneTree
 const Game=preload("res://workshop/grind.gd")
 const Prices=preload("res://workshop/auction_prices.gd")
 const Stage=Game.Stage
+const Feedback=Game.MachineSound.Feedback
+var events:Array[int]=[]
+var pulses:=0
+var onsets:=0
 var g:Game
 var failures:=0
 
@@ -21,9 +25,13 @@ func tap(pos:Vector2) -> void:
 	g.pointer_up(1,pos)
 
 func reach(stage:int) -> bool:
-	for j in 300:
+	# The full 1x polishing pass lasts about 19 seconds at 30 fps.
+	for j in (630 if stage==Stage.DONE else 300):
 		if g.stage==stage: return true
 		g.tick(1./30.)
+		if stage==Stage.DONE:
+			var touching:=g.stage==Stage.POLISH and g.buff.contact
+			verify(g.sound.cue==(g.sound.Cue.POLISH if touching else g.sound.Cue.REST),"polish sound out of contact")
 	verify(false,"stalled in %d going to %d for %d"%[g.stage,stage,g.kind])
 	return false
 
@@ -56,26 +64,34 @@ func play_round(index:int) -> void:
 		verify(g.stage==Stage.MINE and g.ruby.taps==0 and g.ruby.layer.visible,"case disturbed untouched ore")
 	for ch in g.page.specimen_formula()+g.page.specimen_title():
 		verify(g.ui.art.font.has_char(ch.unicode_at(0)),"missing glyph "+ch)
+	events.clear()
 	for j in 4:
 		tap(Game.Station.REST if j==1 and index%2==1 else g.ruby.tip)
 		if not reach(Stage.MINE): return
 	verify(g.ruby.taps==4 and g.ruby.shell.opened and g.ruby.pry!=null,"missing lever")
+	verify(events.count(Feedback.TAP)==2 and events.count(Feedback.BLOW)==2 and events.count(Feedback.SPLIT)==1,"hammer and split sounds")
 	for j in 4:
 		tap(g.ruby.pry.grip_point())
 		if not reach(Stage.MINE if j<3 else Stage.AIM): return
 		verify(g.ruby.pry.step==j+1,"wrong pry tap count")
 	verify(g.page.specimen_title()==g.Piece.NAMES[gem]+"原石","wrong raw gem")
+	verify(events.count(Feedback.WEDGE)==1 and events.count(Feedback.STRAIN)==3 and events.count(Feedback.FACET)==1,"lever feedback")
+	events.clear()
 	verify(g.page.price_fen()==0,"price carried over from last round")
 	for section in stone.sections:
 		var prior_price:int=g.page.price_fen()
 		verify(g.stage==Stage.AIM and g.step==section,"wrong group")
 		var inspect:=index==0 and section==0
+		if index>0: g.grind_speed=[1,2,3,5][(index+section)%4]
 		if index==0 and section==1:
 			tap(Game.Station.SPEED_HIT.get_center())
 			tap(Game.Station.SPEED_HIT.get_center())
 			tap(Game.Station.SPEED_HIT.get_center())
 			verify(g.grind_speed==2 and g.stage==Stage.AIM and g.hits.size()==1,"2x tap scored")
 		if inspect:
+			verify(g.grind_speed==2,"workshop must start at 2x")
+			tap(Game.Station.SPEED_HIT.get_center())
+			verify(g.grind_speed==3,"first speed tap must switch to 3x")
 			tap(Game.Station.SPEED_HIT.get_center())
 			verify(g.grind_speed==5,"missing 5x speed")
 			tap(Game.Station.SPEED_HIT.get_center())
@@ -83,7 +99,10 @@ func play_round(index:int) -> void:
 		g.cursor=.11 if index%2 and section==2 else float(Game.TARGETS[section])
 		var held_pose:=g.orientation
 		var held_size:float=g.mat.get_shader_parameter("scale_px")
+		var before_tap:=pulses
 		tap(Vector2(108,268))
+		verify(pulses==before_tap,"vibration before reaching the lap")
+		verify(events.count(Feedback.LOCK)==section+1 and events[-1]==Feedback.LOCK,"lock must sound once per tap")
 		verify(g.orientation.is_equal_approx(held_pose) and is_equal_approx(g.mat.get_shader_parameter("scale_px"),held_size),"jump on tap")
 		if g.stage!=Stage.CUT:
 			verify(false,"tap did not start group")
@@ -102,14 +121,22 @@ func play_round(index:int) -> void:
 			if g.stage!=Stage.CUT: break
 			frames+=1
 			var before:=stone.cuts.duplicate()
+			var count_before:=pulses
 			g.tick(1./30. if index%2==0 else .05)
 			var active:int=g.mat.get_shader_parameter("lap_face")
+			verify(g.sound.cue==(g.sound.Cue.GRIND if active!=-1 else g.sound.Cue.REST),"grind sound out of contact")
 			var pos:Vector2=g.get_node("Stone").position+Vector2(86,84)
 			verify(pos==rest,"stone moved across screen")
 			if not approached and g.station.projection>1.005:
 				approached=true
 				verify(stone.cuts==before and active==-1,"cut before reaching disc")
 			if g.grinder and g.grinder.contact:
+				if lift:
+					onsets+=1
+					verify(pulses==count_before+1,"missing vibration on first contact")
+				verify(is_finite(g.grinder.contact_area) and g.grinder.contact_area>=0.,"invalid grinding area")
+				verify(g.grinder.contact_area<.0001 or g.sound.pressure>0.,"missing grinding pressure")
+				verify(g.station.head_center().is_equal_approx(rest) and g.station.visibility==1.,"lap moved during contact")
 				final_pose=g.orientation
 				final_size=g.mat.get_shader_parameter("scale_px")
 				var face:=g.grinder.face
@@ -148,6 +175,8 @@ func play_round(index:int) -> void:
 				if g.grinder==null or g.grinder.returning:
 					verify(g.orientation.is_equal_approx(final_pose) and is_equal_approx(g.mat.get_shader_parameter("scale_px"),final_size),"snap during result")
 				lift=true
+				verify(pulses==count_before,"delayed vibration after lift")
+				verify(g.sound.pressure==0.,"residual pressure while turning")
 				verify(active==-1,"stale highlight while turning")
 			# Planes with no remaining stock may be retired in the same
 			# tick. Only the active one can remove material from the hull.
@@ -183,9 +212,16 @@ func play_round(index:int) -> void:
 	var result:=g.piece.cuts.duplicate()
 	var rough_pose:=g.orientation
 	var rough_size:float=g.mat.get_shader_parameter("scale_px")
+	var before_polish:=pulses
 	tap(Game.Station.REST)
+	verify(pulses==before_polish,"vibration before touching felt")
+	verify(events.count(Feedback.FACET)+events.count(Feedback.STRAIN)==4,"grind result count")
+	verify(events[-1]==Feedback.TOGGLE and not events.has(Feedback.GLINT),"premature polish sound")
 	verify(g.orientation.is_equal_approx(rough_pose) and is_equal_approx(g.mat.get_shader_parameter("scale_px"),rough_size),"jump on polish tap")
 	if not reach(Stage.DONE): return
+	verify(pulses>before_polish,"missing felt contact pulses")
+	verify(events.count(Feedback.GLINT)==1 and events[-1]==Feedback.GLINT,"missing polish sound")
+	events.clear()
 	verify(g.buff.gloss.count(1.)==g.piece.faces,"unfinished polish")
 	verify(g.page.specimen_title()==g.Piece.NAMES[gem],"wrong exhibit")
 	advance(40)
@@ -217,6 +253,7 @@ func play_round(index:int) -> void:
 	tap(g.tray.rocks[0].center)
 	verify(g.tray.picked<0,"tap leaked through animation")
 	advance(96)
+	verify(events==[Feedback.OPEN,Feedback.SEAT,Feedback.LATCH],"automatic storage sounds")
 	verify(g.tray.archive.entries.size()==index+1,"wrong shelf count")
 	verify(g.infinite_visible(),"wrong unlock threshold")
 	verify((g.unlock_age<1.)==(index==0),"button animation at wrong collection")
@@ -260,6 +297,7 @@ func play_round(index:int) -> void:
 		tap(Vector2(14,257))
 		verify(g.tray.first==6,"backwards wrap failed")
 	var slot_pos:Vector2=Game.Tray.Case.SLOTS[index%Game.Tray.CAPACITY]
+	events.clear()
 	tap(slot_pos)
 	advance(15)
 	verify(g.page.specimen_title()==Game.Piece.NAMES[gem],"wrong collected gem")
@@ -275,7 +313,13 @@ func play_round(index:int) -> void:
 	tap(Game.Tray.Case.ICON if index%2 else Vector2(8,92))
 	advance(25)
 	verify(g.tray.ready_for_ore(),"failed to return to ores")
-	tap(Vector2(108,16))
+	verify(events==[Feedback.REVEAL,Feedback.SEAT,Feedback.LATCH],"inspect return and manual close sounds")
+	var vibration_key:=g.vibration_rect().get_center()
+	tap(vibration_key)
+	verify(not g.haptics.enabled and g.tray.picked<0,"disable vibration picked an ore")
+	tap(vibration_key)
+	verify(g.haptics.enabled and g.tray.picked<0,"restore vibration picked an ore")
+	tap(Vector2(134,16))
 	verify(g.tray.picked<0,"empty space picked an ore")
 	for j in preview.size():
 		var rock:=g.tray.rocks[j]
@@ -289,10 +333,15 @@ func play_round(index:int) -> void:
 	var slot:int=[0,3,1,1,0,5][index%6]
 	var chosen:=g.tray.choices[slot]
 	var point:=g.tray.rocks[slot].center
+	var rest_height:=g.tray.rocks[slot].camera.size
+	events.clear()
 	g.pointer_down(1,point)
 	advance(3)
 	verify(g.tray.picked<0,"selected on press")
+	verify(g.tray.rocks[slot].camera.size<rest_height,"missing press feedback")
 	g.pointer_up(1,point,true)
+	advance(1)
+	verify(is_equal_approx(g.tray.rocks[slot].camera.size,rest_height),"stuck press after cancel")
 	verify(g.tray.picked<0,"cancel selected a stone")
 	g.pointer_down(1,point)
 	g.pointer_move(1,point+Vector2(15,0))
@@ -302,15 +351,18 @@ func play_round(index:int) -> void:
 	tap(g.tray.rocks[slot].center if index%2==0 else g.tray.rocks[slot].label.get_center())
 	tap(g.tray.rocks[(slot+1)%preview.size()].center)
 	if not reach(Stage.MINE): return
+	verify(events==[Feedback.PICK],"cancel, drag or repeated tap triggered an extra pick")
 	verify(g.kind==chosen and g.station and not g.tray.visible,"selection not honored")
 	verify(mini_gem.material!=g.mat and mini_gem.material.get_shader_parameter("planes")==result,"new stone overwrote collection")
 
 func check_paging() -> void:
 	var tray:=g.tray
+	events.clear()
 	var initial:=tray.choices.duplicate()
 	g.pointer_down(1,Vector2(172,281))
 	g.pointer_up(1,Vector2(177,285))
 	verify(tray.choices==Game.Tray.BATCHES[1],"tap with finger drift missed page")
+	verify(events==[Feedback.PAGE],"page sound")
 	for page in [2,3,4]:
 		tap(Vector2(174,282))
 		verify(tray.choices==Game.Tray.BATCHES[page],"wrong ore page")
@@ -354,11 +406,45 @@ func check_hold(already_held:bool) -> void:
 	g.pointer_up(1,Vector2(156,125))
 	verify(g.stage==Stage.CHOOSE and g.tray.mode==Game.Tray.Mode.STORE,"late release delayed the case")
 
+func check_optional_hint() -> void:
+	var sample:Game=load("res://workshop/christmas.tscn").instantiate()
+	sample.test_mode=true
+	root.add_child(sample)
+	sample.set_process(false)
+	for pass_index in 2:
+		sample.reset(5,true,true,true)
+		sample.stage=Stage.AIM
+		sample.previous=sample.raw_pose(0.)
+		sample.refresh()
+		sample.cursor=Game.TARGETS[0]
+		sample.perform()
+		var prompted:=0
+		for i in 300:
+			sample.tick(1./30.)
+			if sample.speed_hint_visible(): prompted+=1
+			if sample.stage!=Stage.CUT: break
+		verify(sample.stage==Stage.AIM and sample.hits.size()==1 and sample.grind_speed==2,"guide interfered with play")
+		verify(prompted in range(39,45) if pass_index==0 else prompted==0,"speed prompt duration or replay")
+	sample.queue_free()
+
 func run() -> void:
+	check_optional_hint()
 	g=load("res://workshop/christmas.tscn").instantiate()
 	g.test_mode=true
 	root.add_child(g)
 	g.set_process(false)
+	g.sound.feedback_triggered.connect(func(kind:int): events.append(kind))
+	g.haptics.pulse.connect(func(_strength:float):
+		pulses+=1
+		if g.stage==Stage.CUT: verify(g.grinder!=null and g.grinder.contact,"grinding pulse without contact")
+		if g.stage==Stage.POLISH: verify(g.buff.contact,"polishing pulse without contact"))
+	g.station.prepare_discs()
+	verify(g.station.discs.size()==2,"grinding and polishing textures required")
+	for disc in g.station.discs:
+		var img:=disc.get_image()
+		verify(img.get_size()==Vector2i(161,179),"missing glass lap rim")
+		verify(img.get_pixel(80,80).a<.12 and img.get_pixel(110,50).a<.12,"glass obscures facets")
+		verify(img.get_pixel(80,4).a>.98,"missing solid outer ring")
 	verify(Prices.USD_CENTS.size()==Game.Piece.NAMES.size(),"missing auction lot")
 	verify(Prices.full_fen(5)==15084000 and Prices.money(Prices.full_fen(5))=="¥15.08万","incorrect auction conversion")
 	var examples:={0:"¥0",123400:"¥1,234",1000000:"¥1万",134080000:"¥1.34百万",1000000000:"¥1千万",10000000000:"¥1亿"}
@@ -369,5 +455,6 @@ func run() -> void:
 	for i in 31:
 		play_round(i)
 		if failures>0: break
+	print("First-contact pulses checked: ",onsets)
 	print("Workshop rounds: ",failures," failures")
 	quit(1 if failures else 0)

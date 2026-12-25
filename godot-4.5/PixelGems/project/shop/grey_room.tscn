@@ -1,0 +1,9 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://shop/sightline.tscn" id="1"]
+[ext_resource type="Script" path="res://shop/grey_room.gd" id="2"]
+
+[node name="Grind" instance=ExtResource("1")]
+
+[node name="Palette" type="Node" parent="."]
+script = ExtResource("2")

@@ -20,21 +20,41 @@ var contact:=PackedVector2Array()
 
 # Each pose is fitted to the mesh's actual projected outline. Reuse that
 # mesh from the tiny preview through the turn onto the chisel bench.
+var table_pitch:=0.
+var bench_x:=108.
+var bench_pose:=Lode.TILT
+
+func make_stone(kind:int) -> Lode.Shell.Half:
+	return Lode.Shell.new(view,PackedVector4Array(),Basis.IDENTITY,kind).stone
+
 func setup(kind:int,slot:Vector4,miniature:Vector3) -> void:
 	center=Vector2(slot.x,slot.y)
 	label=Rect2(center.x-50,center.y+ceilf(slot.z*.43)+4.,100,28)
 	preview=miniature
-	mouse_filter=Control.MOUSE_FILTER_IGNORE
-	texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
-	view.size=Vector2i(SIZE)
-	view.transparent_bg=true
-	view.own_world_3d=true
-	add_child(view)
-	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
-	camera.position.z=300.
-	view.add_child(camera)
-	camera.current=true
-	stone=Lode.Shell.new(view,PackedVector4Array(),Basis.IDENTITY,kind).stone
+	if not stone:
+		mouse_filter=Control.MOUSE_FILTER_IGNORE
+		texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+		view.size=Vector2i(SIZE)
+		view.transparent_bg=true
+		view.own_world_3d=true
+		add_child(view)
+		camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+		camera.position.z=300.
+		view.add_child(camera)
+		camera.current=true
+		texture=view.get_texture()
+		size=SIZE
+		var shader_mat:=ShaderMaterial.new()
+		shader_mat.shader=Lode.Pixels
+		material=shader_mat
+	else:
+		# Retain the render target and camera, never the previous ore's silhouette.
+		stone.node.hide()
+		stone.node.queue_free()
+		cast.clear()
+		contact.clear()
+		z_index=0
+	stone=make_stone(kind)
 	var pitch:=Basis(Vector3.RIGHT,-.54)
 	var yaw:=Basis(Vector3.UP,slot.w)
 	pose=pitch*yaw
@@ -67,13 +87,9 @@ func setup(kind:int,slot:Vector4,miniature:Vector3) -> void:
 			contact.append((center+(Vector2(f.x,f.y)-registration)*fit).round())
 	cast=Geometry2D.convex_hull(cast)
 	contact=Geometry2D.convex_hull(contact)
-	var pixels:=ShaderMaterial.new()
-	pixels.shader=Lode.Pixels
+	var pixels:=material as ShaderMaterial
 	pixels.set_shader_parameter("accent",Color(Piece.ACCENT[kind]))
 	pixels.set_shader_parameter("land",Piece.colors(Piece.ROCKS[kind]))
-	material=pixels
-	texture=view.get_texture()
-	size=SIZE
 	render_at(Vector2(preview.x,preview.y),fit*preview.z/slot.z)
 	view.render_target_update_mode=SubViewport.UPDATE_ONCE
 

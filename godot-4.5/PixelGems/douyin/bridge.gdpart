@@ -1,4 +1,6 @@
 	if OS.has_feature("web") and tray and tray.archive.bridge:
+		haptics.bridge=tray.archive.bridge
+		sound.music_host=tray.archive.bridge
 		web_event=JavaScriptBridge.create_callback(_host_event)
 		var surface:=get_window().size
 		tray.archive.bridge.attach(web_event,surface.x,surface.y)
@@ -12,19 +14,44 @@ func _resize_host() -> void:
 
 func _host_event(args:Array) -> void:
 	match args[0]:
+		"vibration":
+			haptics.set_enabled(bool(args[1]))
+			front.queue_redraw()
+		"music_pack":
+			if not ResourceLoader.exists("res://assets/quiet_workshop.mp3"):
+				var bytes:=JavaScriptBridge.js_buffer_to_packed_byte_array(args[1])
+				if bytes.size()<4 or bytes.slice(0,4).get_string_from_ascii()!="GDPC": return
+				var path:="/tmp/gem_music.pck"
+				var file:=FileAccess.open(path,FileAccess.WRITE)
+				if not file: return
+				var written:=file.store_buffer(bytes)
+				file.close()
+				if not written or not ProjectSettings.load_resource_pack(path,false): return
+			sound.prepare_music()
+			if sound.music.stream:
+				tray.archive.bridge.musicLoaded()
+				print("Workshop soundtrack ready")
 		"state":
 			cancel_pointer()
+			in_feed=args[2]=="feed"
+			front.queue_redraw()
 			set_hidden(not args[1])
 		"layout":
 			cancel_pointer()
 			var screen:=get_viewport_rect().size
 			var factor:=get_viewport().get_stretch_transform().get_scale().x
 			var box:=Rect2(Vector2(args[1],args[2])*screen,Vector2(args[3],args[4])*screen)
-			var zoom:=minf(box.size.x/216.,box.size.y/288.)
+			var zoom:=minf(box.size.x/216.,box.size.y/(324. if in_feed else 288.))
+			if in_feed: box.size.y-=36.*zoom
 			if tray:
 				tray.fit_height(box.size.y/zoom)
 			scale=Vector2.ONE*zoom
 			position=((box.get_center()-Vector2(108,144)*zoom)*factor).round()/factor
+			if in_feed:
+				var cx:=clampf(screen.x*.5,box.position.x+56.*zoom,box.end.x-56.*zoom)
+				var anchor:=((Vector2(cx,box.end.y+18.*zoom)-position)/zoom).round()
+				entry_hit=Rect2(anchor-Vector2(56,16),Vector2(112,32))
+			front.queue_redraw()
 		"archive":
 			var data:Variant=Marshalls.base64_to_variant(args[1],false)
 			if not data is Array or not data.all(tray.archive.valid): return
@@ -38,3 +65,27 @@ func _host_event(args:Array) -> void:
 				refresh()
 			tray.archive.bridge.accept()
 
+var in_feed:=false
+var entry_hit:=Rect2()
+var entry_pointer:=-2
+var entry_pressed:=false
+var entry_style:StyleBoxFlat
+
+func draw_detail_entry() -> void:
+	if not in_feed or not entry_hit.has_area(): return
+	if not entry_style:
+		entry_style=StyleBoxFlat.new()
+		entry_style.set_corner_radius_all(14)
+		entry_style.corner_detail=12
+		entry_style.anti_aliasing=true
+	var c:=entry_hit.get_center()
+	var down:=entry_pointer!=-2 and entry_pressed
+	entry_style.bg_color=Color("292b2dec") if down else Color("393b3edb")
+	front.draw_style_box(entry_style,Rect2(c-Vector2(51,14),Vector2(102,28)))
+	var ink:=Color("fffefb")
+	var icon:=c+Vector2(-28,0)
+	for x in [-1.,1.]:
+		for y in [-1.,1.]:
+			var corner:=icon+Vector2(5*x,5*y)
+			front.draw_polyline(PackedVector2Array([corner-Vector2(3.5*x,0),corner,corner-Vector2(0,3.5*y)]),ink,1.15,true)
+	front.draw_string(ui.art.font,c+Vector2(-16,4.5),"全屏游玩",HORIZONTAL_ALIGNMENT_CENTER,51,12,ink)

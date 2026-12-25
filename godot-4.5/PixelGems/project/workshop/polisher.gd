@@ -25,6 +25,7 @@ var index := 0
 var view := Basis.IDENTITY
 var drop := 0.
 var contact := false
+var contact_area:=0.
 var footprint := Vector2.ZERO
 var progress := 0.
 var reveal := 0.
@@ -84,6 +85,7 @@ func begin(from: Basis) -> void:
 	progress = 0.
 	reveal = 0.
 	contact = false
+	contact_area=0.
 	gloss.fill(0.)
 	view = from
 	drop = 0.
@@ -97,6 +99,7 @@ func advance(dt: float) -> void:
 		gloss[order[index]] = 1.
 		index+=1
 	contact = false
+	contact_area=0.
 	var lift := 0.
 	if index==total:
 		reveal = smoothstep(end[-1],duration,elapsed)
@@ -124,11 +127,19 @@ func advance(dt: float) -> void:
 	footprint = Vector2(100.,-100.)
 	for p in hull: height = maxf(height,p.dot(toward_lap))
 	if contact:
+		var patch:=PackedVector2Array()
 		for p in hull:
 			if height-p.dot(toward_lap)>.0001: continue
-			var x := (view*p).dot(lap_basis.x)*radius
+			var local:=lap_basis.transposed()*(view*p)
+			patch.append(Vector2(local.x,local.z))
+			var x:=local.x*radius
 			footprint.x = minf(footprint.x,x)
 			footprint.y = maxf(footprint.y,x)
+		if patch.size()>=3:
+			var outline:=Geometry2D.convex_hull(patch)
+			for i in range(1,outline.size()):
+				contact_area+=outline[i-1].cross(outline[i])
+			contact_area=absf(contact_area)*.5
 	drop = (center_clearance-height*radius)*(1.-lift)
 
 # A single rolling pass for the short session. Use the real cut hull and
@@ -139,6 +150,7 @@ func advance_sweep(dt: float) -> void:
 	progress=smoothstep(.13,.78,t)
 	reveal=smoothstep(.69,1.,t)
 	contact=t>.13 and t<.77
+	contact_area=.15 if contact else 0.
 	index=mini(total,floori(total*progress))
 	for j in total:
 		gloss[order[j]]=smoothstep(-3.,3.,progress*(total+6.)-3.-j)

@@ -5,6 +5,7 @@ const Buff = preload("res://workshop/polisher.gd")
 const Art = preload("res://gallery/gem_art.gd")
 const Bench = preload("res://workshop/bench.gd")
 const MachineSound = preload("res://workshop/machine_sound.gd")
+var haptics:=preload("res://workshop/haptics.gd").new()
 const Rock = preload("res://specimen/kimberlite.gdshader")
 const SIZE := Vector2i(216,320)
 const START := 90.
@@ -30,7 +31,9 @@ var tray:Tray
 var station:Station
 const Wave=preload("res://workshop/facet_wave.gd")
 const SPEEDS:=[1,2,3,5]
-var grind_speed:=3
+var grind_speed:=2
+# Negative until the first ordinary pass. Once dismissed, stay quiet across ores.
+var speed_hint_time:=-1.
 var unlimited:=false
 var unlock_pending:=false
 var unlock_age:=1.
@@ -89,6 +92,10 @@ var suspended := false
 var press_cursor := 0.
 var web_event: JavaScriptObject
 var test_mode := false
+var first_drawn:=false
+var tried_music:=false
+var warm_index:=0
+const WARM_CUES:=[MachineSound.Cue.GRIND,MachineSound.Cue.POLISH]
 const Lode=preload("res://workshop/ruby_lode.gd")
 var ruby:Lode
 @onready var mat: ShaderMaterial = $Stone.material
@@ -128,6 +135,10 @@ func _ready() -> void:
 	front.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	front.draw.connect(draw_front)
 	add_child(sound)
+	if not test_mode: haptics.restore()
+	sound.feedback_triggered.connect(_impact)
+	sound.beat_reached.connect(haptics.note)
+	RenderingServer.frame_post_draw.connect(_first_draw,CONNECT_ONE_SHOT)
 	var start_page:="feed" if args.has("--feed") else "detail"
 	if OS.has_feature("web"):
 		var browser:=JavaScriptBridge.get_interface("window")
@@ -166,6 +177,7 @@ func _web_message(args: Array) -> void:
 		"play": set_hidden(false)
 		"speed": cycle_speed()
 		"infinite": toggle_infinite()
+		"vibration": toggle_vibration()
 		"mute","sound": AudioServer.set_bus_mute(0,args[0]=="mute")
 
 func show_page(name: String) -> void:
@@ -219,7 +231,11 @@ func announce(gem: int) -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.onMineral && window.onMineral(%d)" % gem)
 
+func create_lode() -> Lode:
+	return Lode.new(self)
+
 func reset(gem: int,covered:bool=false,split_rock:bool=false,guided:bool=false) -> void:
+	if speed_hint_time>=0.: speed_hint_time=Station.HINT_LENGTH
 	if tray and tray.visible:
 		tray.close()
 	if ruby:
@@ -275,12 +291,13 @@ func reset(gem: int,covered:bool=false,split_rock:bool=false,guided:bool=false) 
 	rock.set_shader_parameter("size_px",69.)
 	rock.set_shader_parameter("scale_px",33.)
 	stage = Stage.FREE if standalone else Stage.MINE
-	if split_rock: ruby=Lode.new(self)
+	if split_rock: ruby=create_lode()
 	if station and not tray:
 		tray=Tray.new()
 		add_child(tray)
 		move_child(tray,front.get_index())
 		tray.setup(self)
+		tray.feedback_requested.connect(sound.feedback)
 		tray.hide()
 	if preview:
 		piece.finished_preview()
@@ -328,17 +345,22 @@ func deviation(value: float) -> float:
 func speed_visible() -> bool:
 	return at_wheel() or infinite_visible()
 
+func speed_hint_visible() -> bool:
+	return stage==Stage.CUT and speed_hint_time>=0. and speed_hint_time<Station.HINT_LENGTH
+
 func cycle_speed() -> void:
 	if suspended or not speed_visible(): return
+	speed_hint_time=Station.HINT_LENGTH
 	if unlimited:
 		toggle_infinite()
 		return
 	grind_speed=SPEEDS[(SPEEDS.find(grind_speed)+1)%SPEEDS.size()]
+	sound.feedback(MachineSound.Feedback.TOGGLE, .94+.04*grind_speed)
 	front.queue_redraw()
 
 func next_phrase() -> int:
 	if phrase_bag.is_empty():
-		for i in Wave.PHRASES.size(): phrase_bag.append(i)
+		for i in Wave.VIEWS: phrase_bag.append(i)
 		phrase_bag.shuffle()
 		if phrase_bag.back()==last_phrase:
 			phrase_bag.push_front(phrase_bag.pop_back())
@@ -350,7 +372,9 @@ func infinite_visible() -> bool:
 
 func toggle_infinite() -> void:
 	if suspended or not infinite_visible(): return
+	speed_hint_time=Station.HINT_LENGTH
 	unlimited=not unlimited
+	sound.feedback(MachineSound.Feedback.TOGGLE,1.22 if unlimited else .88)
 	station.idle=0.
 	if unlimited and stage!=Stage.CUT: free_size=Wave.fit(piece.hull)
 	refresh()
@@ -361,19 +385,49 @@ func free_action() -> bool:
 	if stage==Stage.POLISH: return flash_polish
 	return unlimited
 
+func picker_top() -> Vector2:
+	return Vector2(0,-tray.extra) if stage==Stage.CHOOSE and tray and tray.ready_for_ore() else Vector2.ZERO
+
 func infinite_rect() -> Rect2:
-	return Station.ORE_SWITCH if stage==Stage.CHOOSE else Station.INFINITE_HIT
+	var rect:=Station.ORE_SWITCH if stage==Stage.CHOOSE else Station.INFINITE_HIT
+	rect.position+=picker_top()
+	return rect
+
+func speed_rect() -> Rect2:
+	var rect:=Station.speed_rect(stage==Stage.CHOOSE)
+	rect.position+=picker_top()
+	return rect
+
+func vibration_visible() -> bool:
+	return station!=null and (stage!=Stage.CHOOSE or tray.ready_for_ore())
+
+func vibration_rect() -> Rect2:
+	var rect:=infinite_rect()
+	if infinite_visible(): rect.position.x+=78.
+	return rect
+
+func vibration_hit(pos:Vector2) -> bool:
+	return vibration_visible() and not page.web_label and vibration_rect().has_point(pos)
+
+func toggle_vibration() -> void:
+	if suspended or not vibration_visible(): return
+	haptics.set_enabled(not haptics.enabled,not test_mode)
+	front.queue_redraw()
 
 func speed_hit(pos:Vector2) -> bool:
 	if not station or page.web_label: return false
-	return (infinite_visible() and infinite_rect().has_point(pos)) or (speed_visible() and Station.speed_rect(stage==Stage.CHOOSE).has_point(pos))
+	if vibration_hit(pos): return true
+	return (infinite_visible() and infinite_rect().has_point(pos)) or (speed_visible() and speed_rect().has_point(pos))
 
 func act(pos: Vector2=Vector2(-1,-1)) -> void:
+	if vibration_hit(pos):
+		toggle_vibration()
+		return
 	if speed_hit(pos):
 		if infinite_rect().has_point(pos): toggle_infinite()
 		else: cycle_speed()
 		return
-	if station and stage==Stage.DONE and Tray.PREVIEW_HIT.has_point(pos) and tray.preview_alpha(tray.rocks.size()-1)>.2:
+	if station and stage==Stage.DONE and not tray.rocks.is_empty() and Tray.PREVIEW_HIT.has_point(pos) and tray.preview_alpha(tray.rocks.size()-1)>.2:
 		collect_gem()
 		refresh()
 		return
@@ -427,9 +481,11 @@ func perform(batch: int=1,pos:=Vector2(-1,-1)) -> void:
 			cut_sections=mini(batch,piece.sections-step) if not station else 1
 			if station and unlimited: cut_sections=piece.sections-step
 			for i in cut_sections: hits.append(int(signf(error)))
+			if station: sound.feedback(MachineSound.Feedback.LOCK,1.,-5. if unlimited else 0.)
 			if station and unlimited:
 				station.clear_hold()
 				wave=Wave.new(piece,step,orientation,free_size,next_phrase())
+				sound.start_phrase()
 			elif station:
 				var ratio:=Piece.SCALE/station.raw_scale
 				grinder=Grinder.new(piece,step,error,orientation,Station.TRAVEL*ratio,Station.LAP)
@@ -441,6 +497,8 @@ func perform(batch: int=1,pos:=Vector2(-1,-1)) -> void:
 			age=0.
 		Stage.ROUGH:
 			flash_polish=station!=null and unlimited
+			if flash_polish: sound.feedback(MachineSound.Feedback.REVEAL,1.25,-5.)
+			elif station: sound.feedback(MachineSound.Feedback.TOGGLE,.94,-2.)
 			if flash_polish: station.clear_hold()
 			buff.quick_finish=batch>1 and not station
 			orbit=Basis.IDENTITY
@@ -455,6 +513,12 @@ func perform(batch: int=1,pos:=Vector2(-1,-1)) -> void:
 				age=0.
 	refresh()
 
+func _impact(kind_id:int) -> void:
+	# The lock click, speed switch and result chime are audio-only at the lap.
+	# The contact path below is the only source of vibration during a pass.
+	if station and (stage in [Stage.ROUGH,Stage.POLISH] or (stage in [Stage.AIM,Stage.CUT] and not free_action())): return
+	haptics.feedback(kind_id)
+
 func cancel_pointer() -> void:
 	if tray:
 		tray.pressed=-1
@@ -464,7 +528,8 @@ func cancel_pointer() -> void:
 	dragging=false
 
 func pointer_down(id: int,p: Vector2) -> void:
-	if pointer!=-2 or not Rect2(Vector2.ZERO,SIZE).has_point(p): return
+	var extra:=-picker_top().y
+	if pointer!=-2 or not Rect2(Vector2.ZERO,SIZE).grow_individual(0,extra,0,extra).has_point(p): return
 	sound.begin_music()
 	if station: station.idle=0.
 	if stage==Stage.CHOOSE and not speed_hit(p): tray.press(p)
@@ -497,6 +562,9 @@ func pointer_up(id: int,p: Vector2,canceled: bool=false) -> void:
 			return
 	var tap:=not canceled and not dragging and stage==pressed_stage
 	cancel_pointer()
+	if tap and vibration_hit(pressed_at):
+		toggle_vibration()
+		return
 	if station and stage==Stage.DONE and age>=Tray.VIEW_TIME and not canceled:
 		collect_gem()
 		refresh()
@@ -511,6 +579,7 @@ func _notification(what: int) -> void:
 
 func set_hidden(value: bool) -> void:
 	suspended=value
+	haptics.set_hidden(value)
 	cancel_pointer()
 	if is_node_ready():
 		sound.pause_all(value)
@@ -548,7 +617,39 @@ func grinding_sparks(p: Vector2,amount: int) -> void:
 		var r:=rng.randi_range(1,2)
 		chips.append({"pos":p,"speed":v,"life":rng.randf_range(.25,.52),"r":r})
 
+func _first_draw() -> void:
+	first_drawn=true
+
+func prepare_next() -> void:
+	# Do not hold Ready or advance the game while preparing later stages.
+	# Each consumer can still load synchronously on a fast tap.
+	if not first_drawn or suspended or not station: return
+	if not tried_music:
+		tried_music=true
+		sound.prepare_music()
+		return
+	if stage==Stage.CHOOSE:
+		if tray.ready_for_ore() and tray.gems.is_empty() and pointer==-2: tray.ensure_slots()
+		return
+	if stage==Stage.MINE and ruby and ruby.taps==0: return
+	if station.discs.is_empty():
+		station.prepare_discs()
+		return
+	if warm_index<WARM_CUES.size():
+		sound.prepare_cue(WARM_CUES[warm_index])
+		warm_index+=1
+		return
+	if unlimited and not sound.phrase.stream:
+		sound.prepare_phrase()
+		return
+	if warm_index<WARM_CUES.size()+MachineSound.ACCENTS.size():
+		sound.prepare_feedback(warm_index-WARM_CUES.size())
+		warm_index+=1
+		return
+	if stage in [Stage.POLISH,Stage.DONE] and tray.gems.is_empty(): tray.ensure_slots()
+
 func _process(dt: float) -> void:
+	prepare_next()
 	tick(dt if wave else minf(dt,.05))
 
 func release_at() -> float:
@@ -556,6 +657,7 @@ func release_at() -> float:
 
 func tick(dt: float) -> void:
 	if suspended: return
+	haptics.advance(dt)
 	if unlimited: infinity_phase=fposmod(infinity_phase+dt/1.85,1.)
 	else: infinity_phase=0.
 	unlock_age=minf(1.,unlock_age+dt)
@@ -578,6 +680,7 @@ func tick(dt: float) -> void:
 	if station and pointer==-2 and stage in [Stage.MINE,Stage.AIM,Stage.ROUGH]:
 		station.idle+=dt
 	if at_wheel():
+		station.arrival=minf(.68,station.arrival+dt)
 		station.spin=fposmod(station.spin+dt*(8.6 if grinder or stage==Stage.POLISH else 1.3),TAU)
 	var old:=age
 	seam.hint_time=maxf(0.,seam.hint_time-dt)
@@ -588,6 +691,7 @@ func tick(dt: float) -> void:
 		age+=dt
 	if stage!=Stage.MINE or not inspecting: clock+=dt
 	if fall.advance(dt): sound.land()
+	if station and fall.chips_landed: sound.feedback(MachineSound.Feedback.CHIPS,1.,-3.)
 	if ruby:
 		var striking:=stage==Stage.STRIKE
 		ruby.tick(dt,old)
@@ -650,15 +754,21 @@ func tick(dt: float) -> void:
 			var done:=false
 			if wave:
 				var before:=wave.completed
-				done=wave.advance(dt)
-				if not wave.phrase_started and wave.elapsed>=wave.phrase_start:
-					wave.phrase_started=true
-					sound.play_phrase(wave.clip)
-				if wave.completed>before:
-					sound.strike(1,0,true)
+				done=wave.advance(sound.phrase_step(wave.elapsed,dt))
+				if wave.completed!=before:
+					sound.beat_reached.emit(wave.completed-1)
 			elif station and station.held_feed>0.: station.lift(dt)
 			elif saw: done=saw.advance(dt)
 			else: done=grinder.advance(dt*grind_speed if station else dt)
+			# Leave the first contact unobstructed. Prompt only while another
+			# face is being worked, well away from the next timing challenge.
+			if station and grinder and speed_hint_time<Station.HINT_LENGTH:
+				if done or grinder.returning:
+					if speed_hint_time>=0.: speed_hint_time=Station.HINT_LENGTH
+				elif speed_hint_time>=0.:
+					speed_hint_time+=dt
+				elif grinder.sequential>=2 and age>=.65 and pointer==-2 and not unlimited:
+					speed_hint_time=0.
 			if saw!=null:
 				if saw.detached: sound.slice()
 			elif grinder and grinder.contact and not station:
@@ -668,6 +778,8 @@ func tick(dt: float) -> void:
 				if wave:
 					previous=wave.view
 				elif station and grinder:
+					# Fast passes can finish the return in the same tick it starts.
+					sound.finish_group(error)
 					previous=grinder.view
 					station.held_feed=grinder.drop*station.raw_scale/Piece.SCALE
 					if unlimited: free_size=Wave.fit(piece.hull)
@@ -687,25 +799,36 @@ func tick(dt: float) -> void:
 					dial=page.dial_start(step)
 					cursor=dial
 		Stage.POLISH:
-			if flash_polish: buff.flash(dt)
+			if flash_polish:
+				if buff.elapsed==0. and dt>0.: haptics.emit_pulse(.55)
+				buff.flash(dt)
 			elif station and station.held_feed>0.: station.lift(dt)
-			else: buff.advance(dt*grind_speed*buff.duration/18.6 if station else dt)
+			elif station:
+				# Retract the head at a constant speed regardless of grinding speed.
+				var last:=buff.duration-buff.REVEAL
+				var amount:=dt*grind_speed*buff.duration/18.6
+				if buff.elapsed>=last: amount=dt*buff.REVEAL/.64
+				else: amount=minf(amount,last-buff.elapsed)
+				buff.advance(amount)
+			else: buff.advance(dt)
 			if buff.elapsed>=buff.duration:
 				if station:
+					sound.feedback(MachineSound.Feedback.GLINT,1.,-4. if flash_polish else 0.)
 					exhibit_size=59.
 					for v in piece.hull: exhibit_size=minf(exhibit_size,66./maxf(.01,v.length()))
 					tray.prepare_preview(kind)
 				stage=Stage.DONE
 				age=0.
 	refresh()
+	var touching:=stage==Stage.CUT and grinder!=null and grinder.contact
+	var remaining:=INF
+	if touching:
+		remaining=(grinder.turn+grinder.duration-grinder.elapsed)/(grind_speed if station else 1.)
+	if stage==Stage.POLISH: touching=buff.contact
+	haptics.rub(sound.pressure,stage==Stage.POLISH,dt,touching,remaining)
 
 func raw_pose(t: float) -> Basis:
-	var angle:=.42+.22*sin(t*.72)
-	if kind==1: return Basis(Vector3.BACK,.21)*Basis(Vector3.RIGHT,.11)*Basis(Vector3.UP,angle)
-	if kind==2: return Basis(Vector3.BACK,-.12)*Basis(Vector3.RIGHT,.06)*Basis(Vector3.UP,angle)
-	if kind==Piece.ALEXANDRITE: return Basis(Vector3.BACK,-.17)*Basis(Vector3.RIGHT,-.25)*Basis(Vector3.UP,angle)
-	if kind==0: return Basis(Vector3.BACK,-.24)*Basis(Vector3.RIGHT,-.36)*Basis(Vector3.UP,angle)
-	return Basis(Vector3.BACK,-.21+.07*sin(t))*Basis(Vector3.RIGHT,.18+.08*sin(t*.84))*Basis(Vector3.UP,angle)
+	return Piece.rough_pose(kind,t)
 
 func refresh() -> void:
 	var mining:=stage in [Stage.MINE,Stage.STRIKE]
@@ -738,7 +861,7 @@ func refresh() -> void:
 		var crystal:=ruby.crystal_offset()
 		pos=ruby.center+kick+Vector2(crystal.x,crystal.y)*ruby.framing
 		orientation=ruby.crystal_turn()*raw_pose(0.)
-		scale_px=ruby.Shell.GEM_SIZE*ruby.zoom*ruby.framing
+		scale_px=ruby.shell.gem_size*ruby.zoom*ruby.framing
 		if stage==Stage.LIFT and station:
 			var u:=clampf(age/ruby.PryBar.FLIGHT,0.,1.)
 			ruby.lift(u)
@@ -829,7 +952,7 @@ func refresh() -> void:
 		tray.preview_at(age,pointer!=-2)
 		var settle:=smoothstep(0.,.64,age)
 		orientation=piece.presentation(age)
-		scale_px=lerpf(piece.display_size(),exhibit_size,settle)
+		scale_px=lerpf(piece.display_size(),exhibit_size*piece.size_factor,settle)
 		pos.y=157.+2.*sin(age*1.89)*settle
 	elif stage==Stage.DONE:
 		var show:=smoothstep(0.,.72,age)
@@ -857,6 +980,7 @@ func refresh() -> void:
 		inverse_focal=smoothstep(.12,ruby.PryBar.FLIGHT,age)/Station.FOCAL
 	mat.set_shader_parameter("inverse_focal",inverse_focal)
 	mat.set_shader_parameter("lap_face",active)
+	mat.set_shader_parameter("rim_shadow",station.rim_shadow(pos) if at_wheel() and not free_action() else Vector4.ZERO)
 	if buff!=null:
 		mat.set_shader_parameter("cut_age",buff.gloss)
 		mat.set_shader_parameter("polish",buff.progress)
@@ -872,7 +996,14 @@ func refresh() -> void:
 	$Stone.position=pos.round()-Vector2(86,84)
 	var result:=stage==Stage.CUT and not wave and (saw.returning if saw!=null else grinder.returning)
 	var instant:=station!=null and free_action()
-	sound.respond(stage==Stage.CUT and grinder!=null and not result,contact,(result and error==0.) or stage==Stage.DONE or stage==Stage.LIFT,result and error!=0.,stage==Stage.POLISH and not instant)
+	var success:=(result and error==0.) or (not station and stage in [Stage.DONE,Stage.LIFT])
+	var polishing:=stage==Stage.POLISH and not instant
+	if polishing:
+		contact=buff.contact
+		if station: polishing=buff.reveal<.25
+	var area:=0.
+	if contact: area=buff.contact_area if polishing else grinder.contact_area
+	sound.respond(stage==Stage.CUT and grinder!=null and not result,contact,success,result and error!=0.,polishing,area)
 	queue_redraw()
 	front.queue_redraw()
 
@@ -884,15 +1015,11 @@ func _draw() -> void:
 		ui.oval(108,197,34,4,Color("9298ae"))
 		return
 	if stage==Stage.CHOOSE: return
-	if stage==Stage.DONE and station:
-		station.gem_shadow(self,108)
-		return
-	if at_wheel() and free_action():
-		station.gem_shadow(self,108,233,.76)
-		return
-	if at_wheel():
-		var shadow_y:=roundi(Station.REST.y+lerpf(49.+station.engagement*21.,76.,buff.reveal if buff else 0.))
-		station.gem_shadow(self,Station.REST.x,shadow_y,1.-smoothstep(0.,.52,station.engagement)*station.visibility)
+	if station and (stage==Stage.DONE or at_wheel()):
+		var normal:=at_wheel() and not free_action()
+		if normal: station.cast_floor(self)
+		var pressure:float=station.engagement if normal else 0.
+		station.cast_stone(self,piece.hull,orientation,$Stone.position+Vector2(86,84),float(mat.get_shader_parameter("scale_px")),pressure)
 		return
 	if page.backdrop(): return
 	if stage in [Stage.AIM,Stage.CUT,Stage.ROUGH,Stage.POLISH,Stage.DONE]:
@@ -949,6 +1076,16 @@ func result_color(outcome: int) -> Color:
 
 func meter(compact: bool=false) -> void:
 	var fixed:=stage==Stage.CUT
+	if station:
+		# A tap commits one group even while the individual facets are moving.
+		for i in piece.sections:
+			var x:=25+i*12
+			var lit:=i<hits.size()
+			for dy in range(-4,5):
+				var r:=4-absi(dy)
+				ui.box(x-r,245+dy,2*r+1,1,JADE if lit else Color("9695a2"))
+				if r>=2: ui.box(x-r+2,245+dy,2*r-3,1,Color("47c896") if lit else Art.PAPER)
+			if lit: ui.box(x-1,243,2,1,Color.WHITE)
 	var zone:=target_zone()
 	var good:=deviation(cursor)==0.
 	var c:=JADE if good else INK

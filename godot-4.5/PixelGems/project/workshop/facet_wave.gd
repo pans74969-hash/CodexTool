@@ -3,24 +3,16 @@ extends RefCounted
 # Parallel passes in the crystal's own coordinates. Only planes which
 # haven't been ground manually participate, so a partial cut survives.
 const Piece=preload("res://workshop/workpiece.gd")
-# Keep a regular pulse, with a little more room for the opening and final reveal.
-const BEAT:=.78
-const RING_BEAT:=.43
-const HOLD:=.13
-const TURN:=.31
-const SETTLE:=.06
-const PHRASES:=[
-	{"clip":preload("res://assets/phrase_0.wav")},
-	{"clip":preload("res://assets/phrase_1.wav")},
-	{"clip":preload("res://assets/phrase_2.wav")}
-]
-var phrase_start:=0.
-var phrase_started:=false
+# Visual cue points measured on the finished marimba recording, including
+# its lead-in. The recording plays once, continuously, at its original speed.
+const ATTACKS:=[.54,.82,1.105,1.385,1.69,2.225,2.545,2.825,3.335,3.685]
+const HOLD:=.065
+const SETTLE:=.018
+const VIEWS:=3
 const RIM:=-2
 var style:int
 var marks:Array
 var duration:float
-var clip:AudioStreamWAV
 var stone:Piece
 var bands:Array=[]
 var angles:Array[float]=[0.]
@@ -40,7 +32,6 @@ static func fit(points:PackedVector3Array) -> float:
 
 func _init(piece:Piece,already_done:int,pose:Basis,scale_px:float,variant:int) -> void:
 	style=variant
-	clip=PHRASES[style].clip
 	marks=[]
 	stone=piece
 	entry=pose
@@ -49,10 +40,8 @@ func _init(piece:Piece,already_done:int,pose:Basis,scale_px:float,variant:int) -
 	light.resize(96)
 	starts.resize(96)
 	plan_bands(already_done)
-	for i in bands.size():
-		marks.append(.88 if i==0 else marks[-1]+(RING_BEAT if short_beat(i) else BEAT))
-	duration=marks[-1]+.48
-	phrase_start=maxf(0.,duration-clip.get_length())
+	match_recording()
+	duration=ATTACKS[-1]+.53
 	plan_turns()
 	begin_band()
 
@@ -150,8 +139,33 @@ func plan_rings(ids:Array[int],notch:Array[int]) -> void:
 	for k in range(1,6):
 		if rings.has(k): add_pass(rings[k],maxf(5.,26.-5.*k))
 
-func short_beat(index:int) -> bool:
-	return index>1 and absf(angles[index]-angles[index-1])<16.
+func match_recording() -> void:
+	# Keep the opening facet and corners intact. Combine neighbouring tiers
+	# for dense cuts, or work alternating facets of a wide tier in two passes.
+	while bands.size()>ATTACKS.size():
+		var merge:=3
+		for i in range(4,bands.size()):
+			if absf(angles[i]-angles[i-1])<absf(angles[merge]-angles[merge-1]): merge=i
+		bands[merge-1].append_array(bands[merge])
+		bands.remove_at(merge)
+		angles.remove_at(merge)
+	while bands.size()<ATTACKS.size():
+		var split:=-1
+		var pairs:=0
+		for band in bands:
+			if band.size()>1: pairs+=1
+		for i in range(3,bands.size()):
+			if bands[i].size()>1 and (split<0 or bands[i].size()>bands[split].size()): split=i
+		# Leave the final pair together when most facets were cut by hand.
+		if split<0 or (pairs==1 and bands[split].size()==2): break
+		var tier_faces:Array=bands[split]
+		bands[split]=tier_faces.slice(0,tier_faces.size(),2)
+		bands.insert(split+1,tier_faces.slice(1,tier_faces.size(),2))
+		angles.insert(split+1,angles[split]+2.5)
+	# Very short partial passes can run out of material. Never recut a face.
+	for i in bands.size():
+		var index:=roundi(float(i)*(ATTACKS.size()-1)/maxi(1,bands.size()-1))
+		marks.append(ATTACKS[index])
 
 
 func add_pass(ids:Array[int],degrees:float) -> void:
@@ -169,11 +183,20 @@ func plan_turns() -> void:
 	var side:float=-1. if style==1 else 1.
 	var axis:=Vector3.UP if style!=2 else Vector3.RIGHT
 	for i in range(1,angles.size()):
-		poses.append(Basis(axis,side*deg_to_rad(angles[i])))
+		# Carry the large pavilion-to-crown rotation across the longer breaths.
+		var angle:=angles[i]
+		if marks[i]-marks[i-1]<.4 and i>=4:
+			angle=clampf(angle,angles[i-1]-42.,angles[i-1]+42.)
+		if i>=2 and absf(angle-angles[i-1])<1.:
+			angle=angles[i-1]+2.5
+		angles[i]=angle
+		poses.append(Basis(axis,side*deg_to_rad(angle)))
 
 func turn_time(index:int) -> float:
-	if index==0: return 0. if entry.is_equal_approx(poses[0]) else .44
-	return HOLD+(.085 if short_beat(index) else TURN)+SETTLE
+	if index==0: return 0. if entry.is_equal_approx(poses[0]) else .24
+	var gap:float=marks[index]-marks[index-1]
+	var turn:=poses[index-1].get_rotation_quaternion().angle_to(poses[index].get_rotation_quaternion())
+	return HOLD+minf(.045+.122*turn,gap*.48)+SETTLE
 
 func begin_band() -> void:
 	for id in bands[completed]:
@@ -181,7 +204,8 @@ func begin_band() -> void:
 			continue
 		starts[id]=maxf(stone.finish[id].w,stone.reach(stone.hull,stone.normal(id)))
 
-func cut_band(index:int,t:float) -> void:
+func cut_band(index:int,t:float) -> bool:
+	var changed:=false
 	var u:=smoothstep(.06,1.,t)
 	for id in bands[index]:
 		if id==RIM:
@@ -189,11 +213,15 @@ func cut_band(index:int,t:float) -> void:
 			continue
 		var f:=stone.finish[id]
 		f.w=lerpf(starts[id],f.w,u)
-		stone.cuts[id]=f
+		if stone.cuts[id].w!=f.w:
+			stone.cuts[id]=f
+			changed=true
 		light[id]=smoothstep(.12,.85,t)
+	return changed
 
 func advance(dt:float) -> bool:
 	elapsed=minf(duration,elapsed+dt)
+	var planes_changed:=false
 	# Finish every plane even when a slow frame crosses several attacks.
 	while completed<bands.size():
 		var start:float=0. if completed==0 else marks[completed-1]
@@ -207,12 +235,13 @@ func advance(dt:float) -> bool:
 			view=origin.slerp(poses[completed],smoothstep(turn_start,turn_end,elapsed))
 			break
 		view=poses[completed]
-		cut_band(completed,inverse_lerp(ready,end,minf(elapsed,end)))
+		if cut_band(completed,inverse_lerp(ready,end,minf(elapsed,end))):
+			planes_changed=true
 		if elapsed<end: break
 		completed+=1
 		stone.hull=stone.vertices(stone.cuts,true,stone.rim)
 		if completed<bands.size(): begin_band()
-	stone.mat.set_shader_parameter("planes",stone.cuts)
+	if planes_changed: stone.mat.set_shader_parameter("planes",stone.cuts)
 	if completed==bands.size(): light.fill(0.)
 	if completed>0:
 		var glow:=1.-smoothstep(.045,HOLD,elapsed-marks[completed-1])

@@ -1,1 +1,97 @@
-{"steps":[{"id":"feed-tap","name":"敲击原石","scene":"feed","canvas_point":{"x":0.5,"y":0.5},"gesture":{"type":"tap"},"expect":{"region_change":{"x":0.31,"y":0.33,"width":0.38,"height":0.33,"min_fraction":0.003}}},{"id":"detail-tap","name":"敲击原石","scene":"detail","canvas_point":{"x":0.5,"y":0.5},"gesture":{"type":"tap"},"expect":{"region_change":{"x":0.31,"y":0.33,"width":0.38,"height":0.33,"min_fraction":0.003}}},{"id":"feed-return-tap","name":"敲击原石","scene":"feed-return","canvas_point":{"x":0.5,"y":0.5},"gesture":{"type":"tap"},"expect":{"region_change":{"x":0.31,"y":0.33,"width":0.38,"height":0.33,"min_fraction":0.003}}}]}
+{
+  "steps": [
+    {
+      "id": "feed-tap",
+      "name": "敲击原石",
+      "scene": "feed",
+      "canvas_point": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.31,
+          "y": 0.33,
+          "width": 0.38,
+          "height": 0.33,
+          "min_fraction": 0.003
+        }
+      }
+    },
+    {
+      "id": "feed-detail",
+      "name": "Open detail",
+      "scene": "feed",
+      "canvas_point": {
+        "x": 0.5,
+        "y": 0.842
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "scene": "detail"
+      }
+    },
+    {
+      "id": "detail-tap",
+      "name": "敲击原石",
+      "scene": "detail",
+      "canvas_point": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.31,
+          "y": 0.33,
+          "width": 0.38,
+          "height": 0.33,
+          "min_fraction": 0.003
+        }
+      }
+    },
+    {
+      "id": "feed-return-tap",
+      "name": "敲击原石",
+      "scene": "feed-return",
+      "canvas_point": {
+        "x": 0.5,
+        "y": 0.5
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "region_change": {
+          "x": 0.31,
+          "y": 0.33,
+          "width": 0.38,
+          "height": 0.33,
+          "min_fraction": 0.003
+        }
+      }
+    },
+    {
+      "id": "feed-return-detail",
+      "name": "Open detail",
+      "scene": "feed-return",
+      "canvas_point": {
+        "x": 0.5,
+        "y": 0.842
+      },
+      "gesture": {
+        "type": "tap"
+      },
+      "expect": {
+        "scene": "detail"
+      }
+    }
+  ]
+}

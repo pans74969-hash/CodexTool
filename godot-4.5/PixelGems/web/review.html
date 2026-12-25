@@ -43,14 +43,21 @@ progress{height:10px;width:min(225px,65vw);accent-color:#197a72}
 #mineral{right:max(6%,env(safe-area-inset-right))}
 #worth{position:absolute;top:0;right:0;text-align:right;color:#94521f;font-size:.92em;font-variant-numeric:tabular-nums}
 #worth.final{color:#117b62}
+#mineral.inspecting{top:50%;height:calc(var(--w)*320/216);transform:translateY(-50%);left:calc(50% - var(--w)*.44);right:calc(50% - var(--w)*.44);font-size:min(24px,calc(var(--w)*.058));padding-top:calc(var(--w)*.03)}
+#mineral.inspecting #worth{top:77%;left:0;right:0;text-align:center;font-size:1.1em}
 #worth small{display:block;font-weight:500;font-size:.76em;color:#64677c;margin-top:.26em}
 #formula{white-space:nowrap}
 .wheel-key{margin-top:.48em;background:#128a6a;color:#fffdf5;box-shadow:none;border:0;border-radius:0;clip-path:polygon(7% 0,93% 0,93% 10%,100% 10%,100% 90%,93% 90%,93% 100%,7% 100%,7% 90%,0 90%,0 10%,7% 10%);width:2.85em;height:2.05em;min-height:34px;pointer-events:auto;touch-action:manipulation;font:700 1em/1 monospace}
 .wheel-key{display:inline-flex;vertical-align:top}
 .wheel-key[hidden]{display:none}
+#vibration{margin-left:.32em}
+#vibration svg{width:100%;height:100%}
+#vibration[aria-pressed=true] .slash,#vibration[aria-pressed=false] .waves{display:none}
 .wheel-key[aria-pressed=false]{background:#dcdce0;color:#566689}
 #infinite:not([hidden]){clip-path:none;border-radius:6px 0 0 6px}
 #infinite:not([hidden])+#speed{clip-path:none;border-radius:0 6px 6px 0;margin:0 0 0 0;margin-top:.48em}
+#speed.guide{animation:speed-tap 1.42s ease-in-out}
+@keyframes speed-tap{0%,100%{scale:1}22%,65%{scale:1.12;background-color:#1b9b79}34%{scale:.96}}
 #mineral.ore-switch{top:max(4px,env(safe-area-inset-top))}
 #mineral.ore-switch span,#mineral.ore-switch #specimen{display:none}
 #infinite svg{width:88%;height:90%;overflow:visible}
@@ -73,7 +80,7 @@ progress{height:10px;width:min(225px,65vw);accent-color:#197a72}
 <main id="room">
 <div id="studio">
 <div id="ore-labels" hidden></div>
-<div id="mineral" hidden><b id="specimen"></b><span id="formula"></span><button class="wheel-key" id="infinite" type="button" aria-label="全局无限模式，一键凿石、撬石、打磨和抛光" hidden><svg aria-hidden="true" viewBox="-14 -9 28 18" fill="none" stroke-width="2.6" stroke-linecap="round"><path id="loop" pathLength="100" d="M0 0 C4 -7 11 -7 11 0 S4 7 0 0 S-11 -7 -11 0 S-4 7 0 0" stroke="currentColor"/><use href="#loop" class="spark" stroke="#ffbf31" stroke-dasharray="19 81" style="animation-delay:-1.5355s"/><use href="#loop" class="spark" stroke="#fffdd9" stroke-dasharray="2 98" stroke-width="4" /></svg></button><button class="wheel-key" id="speed" type="button" hidden></button><div id="worth" hidden><b id="amount"></b><small id="price-kind"></small></div></div>
+<div id="mineral" hidden><b id="specimen"></b><span id="formula"></span><button class="wheel-key" id="infinite" type="button" aria-label="全局无限模式，一键凿石、撬石、打磨和抛光" hidden><svg aria-hidden="true" viewBox="-14 -9 28 18" fill="none" stroke-width="2.6" stroke-linecap="round"><path id="loop" pathLength="100" d="M0 0 C4 -7 11 -7 11 0 S4 7 0 0 S-11 -7 -11 0 S-4 7 0 0" stroke="currentColor"/><use href="#loop" class="spark" stroke="#ffbf31" stroke-dasharray="19 81" style="animation-delay:-1.5355s"/><use href="#loop" class="spark" stroke="#fffdd9" stroke-dasharray="2 98" stroke-width="4" /></svg></button><button class="wheel-key" id="speed" type="button" hidden></button><button class="wheel-key" id="vibration" aria-label="震动" type="button" hidden><svg aria-hidden="true" viewBox="0 0 28 20" stroke="currentColor" stroke-width="2" fill="none"><path d="M10 3h8v14h-8zM13 14h2"/><path class="waves" d="M7 6v8M4 5v10M21 6v8M24 5v10"/><path class="slash" d="M6 18 22 2" stroke="#b93854"/></svg></button><div id="worth" hidden><b id="amount"></b><small id="price-kind"></small></div></div>
 <canvas width="216" height="320" id="canvas" tabindex="0" aria-label="像素宝石工坊，轻点凿石，指针进入绿色区域时轻点切削或打磨"></canvas>
 <nav aria-label="试玩控制">
 <button type="button" id="page" disabled>进入完整工坊</button>
@@ -120,7 +127,10 @@ if(winter){
    }));
    layer.hidden=!tags.length;
  };
- if(!previewWinter)window.gemLabel=(title,formula,amount,caption,speed,unlimited,modeVisible,unlock)=>{
+ if(!previewWinter)window.gemLabel=(title,formula,amount,caption,speed,unlimited,modeVisible,unlock,inspecting,guide,vibration=-1)=>{
+   el('vibration').hidden=vibration<0;
+   el('vibration').setAttribute('aria-pressed',String(vibration===1));
+   el("speed").classList.toggle("guide",Boolean(guide));
    el("infinite").hidden=!modeVisible;
    el("infinite").setAttribute("aria-pressed",String(unlimited));
    el("speed").setAttribute("aria-pressed",String(!unlimited));
@@ -128,6 +138,7 @@ if(winter){
    el('speed').textContent=speed+'×';
    el('speed').setAttribute('aria-label',unlimited?'切回'+speed+'倍速':'当前'+speed+'倍速，点击切换倍速');
    const label=el("mineral");
+   label.classList.toggle("inspecting",Boolean(inspecting&&amount));
    el("worth").hidden=!amount;
    el("worth").classList.toggle("final",caption==="拍卖参考");
    el("amount").textContent=amount;
@@ -175,6 +186,8 @@ window.gemReady=()=>{
 const act=action=>window.gemAction?.(action);
 el("infinite").onclick=e=>{e.currentTarget.blur();act("infinite")};
 el('speed').onclick=e=>{e.currentTarget.blur();act("speed")};
+el('vibration').onclick=e=>{e.currentTarget.blur();act("vibration")};
+
 page.onclick=()=>{
  if(winter){location.hash=previewWinter?"#alexandrite":"#alexandrite-view";return}
  if(mode()==="feed"){history.pushState({fromFeed:true},"","#detail");act("detail")}

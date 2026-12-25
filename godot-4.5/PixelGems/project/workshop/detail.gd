@@ -24,6 +24,8 @@ var last_amount:=-1
 var last_speed:=-1
 var last_infinite:=false
 var last_mode_visible:=false
+var last_speed_hint:=false
+var last_vibration:=-1
 
 func slot_x(i:int) -> int:
 	return 28+40*i if slots==5 else 18+30*i
@@ -137,10 +139,16 @@ func specimen_label(title:String,formula:String,amount:String,caption:String) ->
 	var font:=ui.art.font
 	var y:=20
 	var title_size:=14
-	while title_size>10 and not amount.is_empty() and font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,title_size).x>113.:
+	var inspecting:=w.stage==Stage.CHOOSE
+	var title_width:=Game.Tray.ICON_HIT.position.x-15. if inspecting else 113.
+	while title_size>10 and not amount.is_empty() and font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,title_size).x>title_width:
 		title_size-=1
 	w.front.draw_string(font,Vector2(13,y),title,HORIZONTAL_ALIGNMENT_LEFT,-1,title_size,INK)
-	if not amount.is_empty():
+	if inspecting and not amount.is_empty():
+		# Keep the full close target free, including the pressed state.
+		w.front.draw_string(font,Vector2(0,262),amount,HORIZONTAL_ALIGNMENT_CENTER,216,14,JADE)
+		w.front.draw_string(font,Vector2(0,277),caption,HORIZONTAL_ALIGNMENT_CENTER,216,10,DIM)
+	elif not amount.is_empty():
 		var ink:=Color("94521f") if caption=="游戏估值" else JADE
 		w.front.draw_string(font,Vector2(128,y),amount,HORIZONTAL_ALIGNMENT_RIGHT,75,12,ink)
 		w.front.draw_string(font,Vector2(153,y+16),caption,HORIZONTAL_ALIGNMENT_RIGHT,50,10,DIM)
@@ -157,6 +165,7 @@ func specimen_label(title:String,formula:String,amount:String,caption:String) ->
 
 func draw_ui() -> void:
 	if w.station:
+		if w.at_wheel() and not w.free_action(): w.station.wheel(w.front,w.buff!=null)
 		var title:=specimen_title()
 		var formula:=specimen_formula()
 		var fen:=price_fen()
@@ -165,9 +174,13 @@ func draw_ui() -> void:
 		if web_label:
 			var speed:=w.grind_speed if w.speed_visible() else 0
 			var mode_visible:=w.infinite_visible()
-			if mode_visible!=last_mode_visible or title!=last_title or fen!=last_amount or speed!=last_speed or last_infinite!=w.unlimited:
-				var args:=JSON.stringify([title,formula,amount,caption,speed,w.unlimited,mode_visible,mode_visible and not last_mode_visible and w.unlock_age<.1])
+			var guide:=w.speed_hint_visible()
+			var vibration:=int(w.haptics.enabled) if w.vibration_visible() else -1
+			if vibration!=last_vibration or guide!=last_speed_hint or mode_visible!=last_mode_visible or title!=last_title or fen!=last_amount or speed!=last_speed or last_infinite!=w.unlimited:
+				last_vibration=vibration
+				var args:=JSON.stringify([title,formula,amount,caption,speed,w.unlimited,mode_visible,mode_visible and not last_mode_visible and w.unlock_age<.1,w.stage==Stage.CHOOSE,guide,vibration])
 				JavaScriptBridge.eval("window.gemLabel?.(...%s)"%args)
+				last_speed_hint=guide
 				last_title=title
 				last_amount=fen
 				last_speed=speed
@@ -175,19 +188,21 @@ func draw_ui() -> void:
 				last_mode_visible=mode_visible
 		elif not title.is_empty(): specimen_label(title,formula,amount,caption)
 		if not web_label and w.speed_visible():
-			w.station.speed_switch(w.front,w.grind_speed,w.unlimited,w.stage==Stage.CHOOSE,w.infinite_visible())
+			w.station.speed_switch(w.front,w.speed_rect().get_center(),w.grind_speed,w.unlimited,w.infinite_visible())
 		if not web_label and w.infinite_visible():
-			w.station.mode_switch(w.front,w.unlimited,w.unlock_age,w.stage==Stage.CHOOSE,w.infinity_phase)
+			w.station.mode_switch(w.front,w.infinite_rect().get_center(),w.unlimited,w.unlock_age,w.infinity_phase)
+		if not web_label and w.vibration_visible():
+			w.station.vibration_switch(w.front,w.vibration_rect().get_center(),w.haptics.enabled)
 		if w.stage==Stage.CHOOSE:
 			if w.pointer==-2 and w.tray.ready_for_ore():
 				var index:=int(w.station.idle/3.)%w.tray.rocks.size()
 				w.station.hint(w.front,w.tray.rocks[index].center+Vector2(7,2))
 			return
 		if w.case_available(): w.tray.jewel_case.draw_icon(w.front)
-		if w.at_wheel():
-			if not w.free_action(): w.station.wheel(w.front,w.buff!=null)
 		if not w.free_action() and w.stage in [Stage.AIM,Stage.CUT]:
 			w.meter()
+			if not web_label and w.speed_hint_visible():
+				w.station.draw_tap(w.front,Game.Station.SPEED_HIT.get_center()+Vector2(6,7),w.speed_hint_time)
 			return
 		if w.pointer!=-2: return
 		if w.stage==Stage.MINE and w.ruby.pry:

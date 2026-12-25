@@ -26,6 +26,7 @@ uniform float feed_offset = 0.;
 uniform float inverse_focal = 0.;
 // Offcuts dissolve into pixels at the work area's edges, before the HUD.
 uniform float offcut_y = -500.;
+uniform vec4 rim_shadow=vec4(0.);
 uniform int lap_face = -1;
 uniform float show_facet = 0.;
 uniform float facet_gloss[57];
@@ -295,6 +296,10 @@ float studio(vec3 w) {
 	return clamp(light,0.,1.);
 }
 
+#ifdef RUBY_LOUPE
+#include "res://shop/ruby_optics.gdshaderinc"
+#endif
+
 vec3 crystal(vec3 hit, vec3 dir, int entry) {
 	vec3 normal=planes[entry].xyz;
 	if(kind>=18 && kind!=28) return cabochon(hit,dir,normal);
@@ -307,6 +312,9 @@ vec3 crystal(vec3 hit, vec3 dir, int entry) {
 	float internal_edge=100.;
 	float bounce_glow=0.;
 	float clarity=1.;
+#ifdef RUBY_LOUPE
+	vec4 trace=vec4(0.);
+#endif
 	for (int j=0; j<3; j++) {
 		vec3 start=p+.00014*d;
 		vec4 clip=span_of_stone(start,d,0.);
@@ -314,6 +322,12 @@ vec3 crystal(vec3 hit, vec3 dir, int entry) {
 		int id=int(clip.w);
 		p=start+clip.y*d;
 		depth+=clip.y;
+#ifdef RUBY_LOUPE
+		vec4 segment=ruby_segment(start,d,clip.y)*(j==0 ? 1. : (j==1 ? .47 : .23));
+		trace.xy=max(trace.xy,segment.xy);
+		if(abs(segment.z)>abs(trace.z)) trace.z=segment.z;
+		trace.w+=segment.w;
+#endif
 		vec3 n;
 		if (id==-30) n=normalize(vec3(p.xy,0.));
 		else {
@@ -397,6 +411,23 @@ vec3 crystal(vec3 hit, vec3 dir, int entry) {
 		col=mix(col,mix(tungsten[6].rgb,ramp[6].rgb,warm),.67*lamplight);
 	}
 	float ridge=edge*max(.44,facing);
+#ifdef RUBY_LOUPE
+	col=mix(ruby_body(col,trace,depth),col,.65*reflection);
+#ifdef RUBY_INSPECT
+	// In inspection mode a diffuse backlight suppresses repeated images.
+	// Sample only the direct chord, clipped to this crystal's two surfaces.
+	if(transmitted>0.){
+		float length_in_stone=max(0.,span_of_stone(hit+.0001*dir,dir,0.).y);
+		vec4 direct=ruby_segment(hit,dir,length_in_stone);
+		direct.x=min(1.,direct.x*1.25);
+		direct.z=clamp(direct.z*1.38,-1.,1.);
+		float light=clamp(1.-.52*length_in_stone+.11*source,.0,1.);
+		vec3 tint=mix(ramp[3].rgb,ramp[7].rgb,floor(light*12.)/12.);
+		vec3 transmission=ruby_body(tint,direct,length_in_stone);
+		col=mix(col,transmission,transmitted*(.94-.23*reflection));
+	}
+#endif
+#endif
 	if (ridge<.42 && zone>.14) col=mix(col,rim,.12+.28*source);
 	if (ridge<.48 && surf.y<-.27) col=mix(col,rim,.63);
 	if (ridge<.72 && flash>.86) col=WHITE;
@@ -478,7 +509,7 @@ void fragment() {
 				if (gloss<=0.) col=matte_cut(p,face);
 				else if (gloss>=1.) col=crystal(p,dir,face);
 				else col=mix(matte_cut(p,face),crystal(p,dir,face),gloss);
-				if (reveal>0. && reveal<1.) {
+				if (lap_face==-3 && reveal>0. && reveal<1.) {
 					float sweep=dot(screen,vec2(.61,.81))+1.36-2.72*reveal;
 					if (abs(sweep)<.14) col=mix(col,ramp[7].rgb,.58);
 					if (abs(sweep)<.055 || abs(sweep-.225)<.015) col=WHITE;
@@ -495,26 +526,26 @@ void fragment() {
 			// Light only the visible surface currently touching the lap. The
 			// ray's face ID follows the growing polygon even through the heart cleft.
 			if (journey && ((lap_face>=0 && face==lap_face) || (lap_face==-2 && face==-30))) {
-				float edge=face>=0 ? seam(p,face) : 0.;
-				for(int i=0;i<28;i++){
-					if(i>=limit_count) break;
-					edge=min(edge,(limits[i].w-dot(limits[i].xyz,p))*scale_px);
-				}
-				vec3 glint=polish>0. ? vec3(.78,.99,1.) : vec3(1.,.87,.53);
-				float streak=fract((pixel.x+.24*pixel.y)*.029+phase*3.8);
-				col=mix(col,glint,.18+.24*step(.85,streak));
-				if(edge<1.22) col=mix(glint,WHITE,.55);
-				if(edge<2.7 && glint_id(vec3(pixel,floor(phase*23.)))>.86) col=WHITE;
+				// A thin slurry desaturates the entire contact polygon evenly.
+				vec3 base=mix(ramp[4].rgb,ramp[6].rgb,.36);
+				vec3 milk=mix(base,vec3(.95,.95,.91),.43);
+				col=mix(col,milk,polish>0. ? .49 : .66);
 			}
 		} else {
 			vec4 bigger=span_of_stone(eye,dir,1.07/scale_px);
 			if (bigger.x<=bigger.y) { col=INK; covered=true; }
 		}
 	}
+	if (covered && rim_shadow.w>0.) {
+		float gap=abs(length(pixel-center-rim_shadow.xy)-rim_shadow.z+4.);
+		col*=1.-rim_shadow.w*.28*(1.-smoothstep(1.,10.,gap));
+	}
+#ifndef RUBY_LOUPE
 	vec2 offset=floor(pixel)-floor(center);
 	if (polish>.61 && (!workshop || reveal>.87) && (star(offset,scale_px*vec2(-.52,-.61),phase+.28) ||
 		star(offset,scale_px*vec2(.63,.37),phase-2.56) ||
 		star(offset,scale_px*vec2(.21,-.28),phase-4.62))) { col=WHITE; covered=true; }
+	#endif
 	if (workshop && !covered) discard;
 	COLOR=vec4(col,1.);
 }
